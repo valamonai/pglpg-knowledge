@@ -18,7 +18,8 @@ module Pglpg
     end
 
     class Assertions
-      def initialize(session, registry, host, domain, scope)
+      def initialize(session, registry, host, domain, scope, batch: false)
+        @batch = batch
         @session = session
         @vocabulary = registry.vocabulary
         @host = host
@@ -114,9 +115,15 @@ module Pglpg
         rows.select! { |row| sources.key?(row.source_revision) }
         projection = @store.projection
         edges = projection.endpoints_many(@context, rows.map(&:id)) if projection.respond_to?(:endpoints_many)
+        inputs = rows.filter_map do |row|
+          materialize(row)
+        rescue AccessDenied, InvalidRef
+          nil
+        end
         claims = {}
-        rows.each do |row|
-          pair = visible_pair(row, sources[row.source_revision], edges, claims, historical)
+        preload(inputs, edges, claims) if @batch && !historical && projection.instance_of?(KeyedEdges)
+        inputs.each do |assertion|
+          pair = visible_pair(assertion, sources[assertion.source_revision], edges, claims, historical)
           yield(*pair) if pair
         end
       end
@@ -161,13 +168,34 @@ module Pglpg
         canonical!(storage, target)
       end
 
-      def visible_pair(row, source, edges, claims, historical)
-        assertion = materialize(row)
+      # The keyed-edge query proves each target is canonical. Statements
+      # verifies the complete visible subject, object and qualifier paths.
+      # Keep at most one bounded reverse lookup for this read's lifetime.
+      def preload(inputs, edges, claims)
+        grouped = inputs.select do |item|
+          item.statement.value.is_a?(Ref) && edges[item.assertion_id.value.to_i] == [item.source, item.claim]
+        end.group_by { |item| [item.statement.property, item.statement.definition_version, item.statement.value] }
+
+        grouped.each do |key, items|
+          next if items.one? && key != @anchor
+
+          if key != @anchor
+            property, version, object = key
+            storage = Statements::GraphStorage.new(domain: @domain)
+            records = @vocabulary.for(@context, storage:).query(property, definition_version: version)
+            @anchored = records.where(value: object).limit([500, Pglpg.configuration.max_rows].min).index_by(&:ref)
+            @anchor = key
+          end
+          items.each { |item| claims[item.claim] = @anchored[item.claim] if @anchored.key?(item.claim) }
+        end
+      end
+
+      def visible_pair(assertion, source, edges, claims, historical)
         return unless source.respond_to?(:ref) && source.ref == assertion.source
 
         storage, = projection(source)
         if edges
-          return unless edges[row.id] == [assertion.source, assertion.claim]
+          return unless edges[assertion.assertion_id.value.to_i] == [assertion.source, assertion.claim]
 
           original = claims[assertion.claim] ||= canonical!(storage, assertion.claim)
           verify_identity!(assertion, original)

@@ -156,30 +156,41 @@ module Pglpg
       end
 
       def visible(question_row, ids, **verified)
-        requested = ids.map { |id| ResolutionId.new(id) }.freeze
-        return {} if requested.empty?
+        records = {}
+        each_visible_event(question_row.id => ids) do |event|
+          record = block_given? ? yield(event) : materialize(question_row, event, **verified)
+          records[event.row.id] = record if record
+        end
+        records
+      end
 
-        question_id = QuestionId.new(question_row.id)
+      def each_visible_event(requests)
+        requested = requests.values.flatten.uniq.map { |id| ResolutionId.new(id) }.freeze
+        return if requested.empty?
+
         grants = @host.permissions.allowed_ids(**@scope, kind: :resolutions, ids: requested)
         raise AccessDenied unless grants.is_a?(Array) && (grants - requested).empty?
 
-        records = {}
         (requested & grants).each_slice(50) do |batch|
-          events = @store.events(@context, question_id, @project, batch)
+          events = if requests.one?
+                     @store.events(@context, QuestionId.new(requests.keys.first), @project, batch)
+                   else
+                     @store.events_for(@context, requests.keys, @project, batch)
+                   end
           actors = @session.actors(events.values.map { |event| event.row.actor_id })
           batch.each do |id|
             event = events[id.value]
             next unless event && !event.inputs.empty?
 
             row = event.row
+            next unless requests.fetch(row.question_id).include?(id.value)
+
             actor = actors[row.actor_id]
             next unless actor.respond_to?(:ref) && actor.ref == @context.graph.ref(:node, row.actor_node_id)
 
-            record = block_given? ? yield(event) : materialize(question_row, event, **verified)
-            records[id.value] = record if record
+            yield event
           end
         end
-        records
       end
 
       def recorded_question(row, pairs)

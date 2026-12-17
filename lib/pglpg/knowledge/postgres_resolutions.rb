@@ -168,7 +168,11 @@ module Pglpg
       private_constant :Event
 
       def events(context, question_id, project, granted)
-        rows = @rows.where(id: granted.map(&:value), question_id: question_id.value, project_key: project.to_s).to_a
+        events_for(context, [question_id.value], project, granted)
+      end
+
+      def events_for(context, question_ids, project, granted)
+        rows = @rows.where(id: granted.map(&:value), question_id: question_ids, project_key: project.to_s).to_a
         paths = projections(context, rows)
         return {} if paths.empty?
 

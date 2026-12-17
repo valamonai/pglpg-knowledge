@@ -68,7 +68,7 @@ module ViewExample
 
   def self.run(url)
     Database.establish_connection(url)
-    Database.transaction do
+    Database.transaction(isolation: :repeatable_read) do
       DecisionExample.create!(graph: Graph)
       fixture = Fixture.new
       session = fixture.session
@@ -89,6 +89,11 @@ module ViewExample
       fixture.accept(fixture.support(observation, "medical-log"))
       count = session.views(subject: fixture.match, property: :injury_count).accepted.fetch(0)
       raise "lost the scope" unless count.qualifiers == observation.statement.qualifiers
+
+      page = session.accepted_facts(subjects: [fixture.match], property: :played_at, limit: 1)
+      raise "wrong venue" unless page.facts == venues.accepted && !page.overflow?
+      facts = session.accepted_facts(question_ids: [count.question_id, page.facts.first.question_id]).facts
+      raise "wrong order" unless facts == [count, page.facts.first]
 
       puts "Venue changed from #{fixture.context.find(earlier.value)[:name]} to #{fixture.context.find(venues.accepted.first.value)[:name]}"
       puts "#{count.value.amount.to_i} injured for the selected team in the first half"

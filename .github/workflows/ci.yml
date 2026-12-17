@@ -51,6 +51,7 @@ jobs:
           bundle exec ruby bench/assertions.rb
           MATCHES=10 SAMPLES=2 bundle exec ruby bench/queue.rb > /dev/null
           HISTORY=2 SAMPLES=2 bundle exec ruby bench/views.rb
+          GROUPS_K12=10 SAMPLES=1 bundle exec ruby bench/accepted_facts.rb > /dev/null
       - run: bundle exec ruby examples/collection.rb
       - run: bundle exec ruby examples/tournament.rb
       - name: Verify installed examples and rerun the suite outside the checkout

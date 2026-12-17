@@ -399,6 +399,41 @@ RSpec.describe Pglpg::Knowledge::PostgresResolutions do
     workers&.each(&:join)
   end
 
+  it "keeps a batch on one snapshot across concurrent grant loss and rechecks the next call", :concurrent do
+    decision = accept
+    reader = bind(viewer("batch-reader"))
+    args = { subjects: [art], property: :stored_at }
+    captured = Queue.new
+    release = Queue.new
+    allow(library).to receive(:allowed_ids).and_wrap_original do |method, **params|
+      ids = method.call(**params)
+      next ids unless params[:context].viewer.id == "batch-reader" && params[:kind] == :resolutions
+
+      captured << :selected
+      release.pop(timeout: 8)
+      events.exists?(action: "withdraw_reader") ? [] : ids
+    end
+    worker = Thread.new do
+      db.connection_pool.with_connection { reader.accepted_facts(**args) }
+    end
+    expect(captured.pop(timeout: 5)).to eq(:selected)
+    events.create!(actor_id: "curator", action: "withdraw_reader", record_id: decision.id.value)
+    release.close
+    expect(worker.value.facts.map(&:resolution)).to eq([decision])
+    expect(reader.accepted_facts(**args).facts).to be_empty
+    expect(reader.views(subject: art, property: :stored_at).accepted).to be_empty
+  ensure
+    release&.close
+    worker&.join
+  end
+
+  it "requires a stable snapshot when a host supplies an outer transaction", :concurrent do
+    db.transaction(isolation: :read_committed) do
+      expect { session.accepted_facts(subjects: [art], property: :stored_at) }
+        .to raise_error(knowledge::AdapterError, /repeatable read/)
+    end
+  end
+
   it "serializes two corrections against the same retired acceptance", :concurrent do
     library.extend(RetirementHost)
     original = accept

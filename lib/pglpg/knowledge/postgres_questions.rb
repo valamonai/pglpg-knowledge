@@ -116,6 +116,27 @@ module Pglpg
         rows.find_in_batches(batch_size: 50, &block)
       end
 
+      # Keep the caller's order, then the UUID order of single-subject views.
+      # A subject may have many qualifier scopes. Never load every scope at once.
+      def fact_rows(context:, domain:, subject_ids:, property:, question_ids:, size:)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+
+        rows = @questions.where(identity_domain: domain)
+        if subject_ids
+          rows = rows.where(property_id: property.to_s).in_order_of(:subject_id, subject_ids).order(:id)
+        else
+          rows = rows.in_order_of(:id, question_ids)
+        end
+        offset = 0
+        loop do
+          page = rows.limit(size).offset(offset).to_a
+          yield page unless page.empty?
+          break if page.size < size
+
+          offset += page.size
+        end
+      end
+
       def recorded_question(row, pairs, context:, project:, domain:, registry:)
         review = QuestionReview.new(registry, domain, @provenance, nil, context:, project:)
         question = review.build([row], { row.id => pairs.values }).first
