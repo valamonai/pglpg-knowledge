@@ -1,0 +1,33 @@
+# Public contract
+
+## Definitions and versions
+
+`Pglpg::Knowledge.define(vocabulary:) { ... }` binds a registry to one `Pglpg::Statements::Vocabulary`. Use `single :name` for one accepted answer per scope or `multiple :name` for coexisting answers. Neither declaration restricts how many candidates may be considered. This release exposes configuration only.
+
+Both declarations take an optional `version:` and default to the highest registered definition at configuration time. Register each earlier version explicitly to review historical data. `review.rule(:name, version: 1)` returns an immutable rule with `property`, `version`, `cardinality` and the definition's `scope`. Duplicate or unconfigured rules raise `ConfigurationError`. Unknown vocabulary properties and versions raise `Pglpg::Statements::ValidationError`.
+
+## Sessions
+
+`review.for(context, project:, host:)` requires a viewer-bound pglpg context, a stable project key and a [Host](HOST.md). Keep sessions request-local. Create a new session when switching viewer, project or identity domain.
+
+`session.keys(statement)` validates the recorded version and graph and returns `Keys`. Its `statement` key includes the complete proposition. Its `scope` key groups comparable candidates without their proposed values. Both use the host's identity domain. A missing required qualifier can yield a nil scope. Keep it ungrouped until the scope is known. Key computation neither persists a record nor grants access to the referenced nodes. Verify full canonical content on digest reuse.
+
+`session.actors(ids)`, `projects(ids)`, `sources(ids)` and `materials(ids)` return hashes of permitted records keyed by ID. Each nonempty request uses one batch grant and at most one batch fetch. Absent and invisible records are omitted. Use stable scalar IDs or the logical IDs below.
+
+`session.transaction { |audit| ... }` delegates to the host. Call `audit.call(event)` within the block for a transaction-scoped audit append. Let exceptions propagate to the transaction owner. A retained callback raises `AdapterError` after the block exits.
+
+## Logical IDs and read queries
+
+`Pglpg::Knowledge::QuestionId.new(value)` and `Pglpg::Knowledge::AssertionId.new(value)` wrap an opaque nonblank string or positive integer. The stored value and `to_s` are strings. Equal textual values compare equal only within the same ID type. The authoritative store allocates each ID once and retains it across rebuilds. The host maps IDs to physical keys. For instance, the tournament example uses an integer assertion key.
+
+```ruby
+query = session.questions.pending.for_subject(artwork)
+page = query.page(2).per(25)
+page.to_a
+page.count
+session.questions.find(question_id)
+```
+
+Queries are immutable. Only `to_a`, `count` and `find` execute. Pages start at 1 and default to 25 rows. Both pagination arguments must be positive integers. Counts and lookup retain state and subject filters and ignore page bounds. A row must expose a typed `id`. `find` accepts only a QuestionId and returns nil for an absent or hidden question. The host supplies all other row fields.
+
+Missing permission adapters, invalid grants and revoked project membership fail closed with `AccessDenied`. A malformed host response raises `AdapterError`. The host must enforce [record visibility](HOST.md) inside its own queries.
