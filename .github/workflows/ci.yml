@@ -36,6 +36,7 @@ jobs:
           bundle exec ruby examples/recording.rb
           bundle exec ruby examples/questions.rb
           bundle exec ruby examples/references.rb
+          bundle exec ruby examples/citations.rb
       - name: Compare projection and provenance on a small fixture
         env:
           PGPASSWORD: postgres

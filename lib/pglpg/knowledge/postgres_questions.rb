@@ -75,7 +75,16 @@ module Pglpg
         true
       end
 
-      def fetch(operation:, filters:, context:, project:, domain:, registry:, assertions:)
+      def with_evidence_lock(id, context:, domain:)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+
+        row = @questions.where(id: id.value, identity_domain: domain)
+        raise AccessDenied unless row.lock.first&.id == id.value
+
+        yield -> { row.update_all("lock_version = lock_version + 1") }
+      end
+
+      def fetch(operation:, filters:, context:, project:, domain:, registry:, assertions:, citations: nil)
         # Active Record may normalize malformed or differently formatted UUIDs.
         if filters[:id] && !/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/.match?(filters[:id].value)
           return nil
@@ -89,7 +98,8 @@ module Pglpg
           selection = selection.where(id: filters[:id].value) if filters[:id]
           review = QuestionReview.new(registry, domain, @provenance, @resolution, context:, project:)
           visible = selection.find_in_batches(batch_size: 50).lazy.flat_map do |rows|
-            eligible(rows, assertions, review, context:, project:)
+            items = eligible(rows, assertions, review, context:, project:)
+            citations ? citations.with_counts(items) : items
           end
           visible = visible.select(&:pending?) if filters[:state] == :pending
           case operation

@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- Add [claim-specific citations](docs/CITATIONS.md) through `session.cite`, `session.citation` and `session.citations_for`. Validate selected support against the current authorized evidence path.
+- Record reviewer identity, time and the supplying assertion. Count distinct visible passages per question and candidate.
+- Keep optional `suggest_citation` drafts separate from confirmed citations. Require explicit `confirm_citation` by a different authorized reviewer.
 - Add [versioned material and reusable references](docs/REFERENCES.md) through `session.locate`, `session.reference` and `session.references_for`.
 - Distinguish a live URL from an immutable file or timed capture. Select a whole item, page, paragraph, quote, text range, image region or media interval.
 - Store protected selectors separately from graph keys and recheck version and passage visibility on lookup.
