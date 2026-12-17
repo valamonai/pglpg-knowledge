@@ -75,6 +75,23 @@ module Pglpg
         true
       end
 
+      # A single impact lookup can touch many questions through one source.
+      # Keep these verified inputs local to the caller's read transaction.
+      ReviewBatch = Data.define(:questions, :rows, :sources)
+      private_constant :ReviewBatch
+
+      def review_batch(ids, context:, project:, domain:, registry:, assertions:)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+
+        rows = @questions.where(id: ids, identity_domain: domain).to_a
+        review = QuestionReview.new(registry, domain, @provenance, nil, context:, project:)
+        sources = {}
+        items = eligible(rows, assertions, review, context:, project:) do |assertion|
+          sources[assertion.assertion_id] = assertion
+        end
+        ReviewBatch.new(items.index_by { |item| item.id.value }, rows.index_by(&:id), sources)
+      end
+
       def review_row(id, context:, domain:, lock: false)
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
         raise ArgumentError, "expected a QuestionId" unless id.is_a?(QuestionId)
@@ -158,6 +175,7 @@ module Pglpg
           member = by_id.fetch(assertion.assertion_id)
           next unless member.claim_id == claim.ref.id && current?(assertion, **scope)
 
+          yield assertion if block_given?
           groups[member.question_id] << [assertion, claim]
         end
         review.build(rows, groups)

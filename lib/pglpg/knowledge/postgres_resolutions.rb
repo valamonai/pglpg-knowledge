@@ -135,6 +135,12 @@ module Pglpg
         @rows.where(question_id: question_id.value).order(:position).ids
       end
 
+      def using_citations(project, citation_ids)
+        selected = @selections.where(citation_id: citation_ids.map(&:value)).select(:resolution_id)
+        @rows.where(project_key: project.to_s, id: selected).order(:question_id, :position)
+             .pluck(:question_id, :id).group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
+      end
+
       def find(id, question_id, project)
         @rows.find_by(id:, question_id: question_id.value, project_key: project.to_s)
       end

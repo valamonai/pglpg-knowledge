@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- Trace [source provenance](docs/PROVENANCE.md) across quotations, derivations, revisions and primary sources with bounded, permission-aware graph reads.
+- Distinguish reports, publications, primary sources and assessed independence. Find which claims and decisions depend on a withdrawn version in the [interview example](examples/provenance.rb).
+
 - Record immutable [review decisions](docs/DECISIONS.md) with the exact assertions considered and citations selected. Check the review token and policy under the question lock.
 - Track the latest decision and the standing answer independently. Replay ordered history to repair both pointers. Include a [curator example](examples/decisions.rb).
 

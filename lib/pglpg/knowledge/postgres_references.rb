@@ -106,6 +106,10 @@ module Pglpg
         @references.where(**partition, id: keys).distinct.pluck(:version_id)
       end
 
+      def for_versions(version_ids, **partition)
+        @references.where(**partition, version_id: version_ids).select(:id)
+      end
+
       def ids(material, **partition)
         @references.where(**partition, version_id: material.id).order(:id).ids.map { |id| ReferenceId.new(id) }
       end
