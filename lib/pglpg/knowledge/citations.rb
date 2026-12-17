@@ -44,10 +44,18 @@ module Pglpg
         end
       end
 
-      def with_counts(questions)
+      def for_history(ids)
+        read(ids:).map(&:first)
+      end
+
+      def for_question(question)
+        read(questions: [question]).map(&:first).freeze
+      end
+
+      def with_counts(questions, items: nil)
         return [] if questions.empty?
 
-        grouped = read(questions:).map(&:first).group_by(&:question_id)
+        grouped = (items || read(questions:).map(&:first)).group_by(&:question_id)
         questions.map do |question|
           items = grouped.fetch(question.id, [])
           by_claim = items.group_by(&:claim)

@@ -1,0 +1,170 @@
+# frozen_string_literal: true
+
+require "openssl"
+require "securerandom"
+
+module Pglpg
+  module Knowledge
+    class PostgresResolutions
+      include ResolutionGraph
+
+      def self.declare_on(dsl, agent: :Agent)
+        ResolutionGraph.declare_on(dsl, agent:)
+      end
+
+      def self.create_tables!(connection, resolutions:, considered:, selections:, questions:, assertions:, citations:, nodes_table:)
+        names = [resolutions, considered, selections].map(&:to_s)
+        unless names.uniq.size == 3 && names.all? { |n| /\A[a-z][a-z0-9_]{0,39}\z/.match?(n) }
+          raise ArgumentError, "expected three short, unqualified table names"
+        end
+
+        connection.transaction(requires_new: true) do
+          connection.create_table(resolutions, id: :uuid) do |t|
+            t.uuid :question_id, null: false
+            t.bigint :position, :actor_node_id, null: false
+            t.text :project_key, :actor_id, :action, null: false
+            t.text :reason
+            t.datetime :created_at, null: false, default: -> { "statement_timestamp()" }
+            t.index %i[question_id position], unique: true
+            t.foreign_key questions, column: :question_id
+            t.foreign_key nodes_table, column: :actor_node_id
+            t.check_constraint "action IN ('accept', 'replace', 'reaffirm', 'request_evidence', 'dispute', 'revoke')"
+            t.check_constraint "action NOT IN ('replace', 'request_evidence') OR NULLIF(btrim(reason), '') IS NOT NULL"
+          end
+          connection.create_table(considered, id: false) do |t|
+            t.uuid :resolution_id, null: false
+            t.bigint :assertion_id, :claim_id, null: false
+            t.boolean :accepted, null: false
+            t.index %i[resolution_id assertion_id], unique: true
+            t.index :assertion_id
+            t.foreign_key resolutions, column: :resolution_id, deferrable: :deferred
+            t.foreign_key assertions, column: :assertion_id
+            t.foreign_key nodes_table, column: :claim_id
+          end
+          connection.create_table(selections, id: false) do |t|
+            t.uuid :resolution_id, :citation_id, null: false
+            t.index %i[resolution_id citation_id], unique: true
+            t.index :citation_id
+            t.foreign_key resolutions, column: :resolution_id, deferrable: :deferred
+            t.foreign_key citations, column: :citation_id
+          end
+          names.each { |name| ImmutableTable.protect!(connection, name) }
+          seal_inputs!(connection, *names)
+        end
+      end
+
+      # The deferred foreign keys allow a new event's inputs to be inserted
+      # first. Once the event exists, even new associations are forbidden.
+      def self.seal_inputs!(connection, resolutions, *tables)
+        function = connection.quote_table_name("#{resolutions}_sealed")
+        connection.execute(<<~SQL)
+          CREATE FUNCTION #{function}() RETURNS trigger LANGUAGE plpgsql AS $body$
+          BEGIN
+            IF EXISTS (SELECT 1 FROM #{connection.quote_table_name(resolutions)} WHERE id = NEW.resolution_id) THEN
+              RAISE EXCEPTION 'resolution inputs are sealed';
+            END IF;
+            RETURN NEW;
+          END
+          $body$
+        SQL
+        tables.each do |table|
+          connection.execute(<<~SQL)
+            CREATE TRIGGER sealed_inputs BEFORE INSERT ON #{connection.quote_table_name(table)}
+              FOR EACH ROW EXECUTE FUNCTION #{function}()
+          SQL
+        end
+      end
+      private_class_method :seal_inputs!
+
+      def initialize(resolutions:, considered:, selections:, secret:, revision:, dispute_reason: false, &attributes)
+        unless secret.is_a?(String) && secret.bytesize >= 32 && revision.respond_to?(:call) && attributes
+          raise ConfigurationError, "supply a signing key, policy revision callback and graph visibility block"
+        end
+
+        @rows = resolutions
+        @considered = considered
+        @selections = selections
+        @secret = -secret
+        @revision = revision
+        @dispute_reason = dispute_reason
+        @attributes = attributes
+        freeze
+      end
+
+      def inspect = "#<PostgresResolutions>"
+      def dispute_reason? = @dispute_reason
+
+      def transaction(context, write: false, &block)
+        db = context.graph.connection
+        unless [@rows, @considered, @selections].all? { |model| model.lease_connection.equal?(db) }
+          raise AdapterError, "resolution models must use the graph connection"
+        end
+        if write
+          raise AdapterError, "expected a host transaction" unless db.transaction_open?
+
+          return db.transaction(requires_new: true, &block) || raise(AdapterError, "decision rolled back")
+        end
+
+        db.transaction(**(db.transaction_open? ? {} : { isolation: :repeatable_read }), &block)
+      end
+
+      def token(parts, **scope)
+        revision = @revision.call(**scope)
+        unless revision.is_a?(Integer) || (revision.is_a?(String) && !revision.strip.empty?)
+          raise AdapterError, "expected a review policy revision"
+        end
+
+        OpenSSL::HMAC.hexdigest("SHA256", @secret, JSON.generate([1, revision, @dispute_reason, parts])).freeze
+      end
+
+      def append(question:, claims:, citations:, **attrs)
+        position = @rows.where(question_id: question.id.value).maximum(:position).to_i + 1
+        id = SecureRandom.uuid
+        inputs = question.candidates.flat_map do |candidate|
+          candidate.assertion_ids.map do |assertion_id|
+            { resolution_id: id, assertion_id: assertion_id.value.to_i, claim_id: candidate.claim.id,
+              accepted: claims.include?(candidate.claim) }
+          end
+        end
+        @considered.insert_all!(inputs)
+        @selections.insert_all!(citations.map { |item| { resolution_id: id, citation_id: item.id.value } })
+        @rows.create!(**attrs, id:, question_id: question.id.value, position:)
+      end
+
+      def ids(question_id)
+        @rows.where(question_id: question_id.value).order(:position).ids
+      end
+
+      def find(id, question_id, project)
+        @rows.find_by(id:, question_id: question_id.value, project_key: project.to_s)
+      end
+
+      def inputs(id)
+        @considered.where(resolution_id: id).order(:assertion_id).pluck(:assertion_id, :claim_id, :accepted)
+      end
+
+      def selections(id)
+        @selections.where(resolution_id: id).order(:citation_id).pluck(:citation_id).map { |key| CitationId.new(key) }
+      end
+
+      # Replay the entire question, never a viewer-filtered subset.
+      def replay(question_id)
+        latest = effective = nil
+        @rows.where(question_id: question_id.value).order(:position).pluck(:id, :action).each do |id, action|
+          latest = id
+          effective = next_acceptance(effective, action.to_sym, id)
+        end
+        [latest, effective]
+      end
+
+      def next_acceptance(previous, action, id)
+        case action
+        when :accept, :replace, :reaffirm then id
+        when :revoke then nil
+        when :request_evidence, :dispute then previous
+        else raise AdapterError, "invalid resolution action"
+        end
+      end
+    end
+  end
+end

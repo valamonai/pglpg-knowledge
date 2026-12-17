@@ -4,7 +4,7 @@ The application depends on pglpg-knowledge. Knowledge depends on pglpg-statement
 
 ## Adapter contract
 
-Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and optional citation, assertion and reference adapters. Each callback receives `context:` and `project:`. Derive the actor from `context.viewer`. The additional keywords are listed in the table.
+Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and optional citation, assertion, reference and resolution adapters. Each callback receives `context:` and `project:`. Derive the actor from `context.viewer`. The additional keywords are listed in the table.
 
 | Adapter | Required methods | Responsibility |
 | --- | --- | --- |
@@ -17,6 +17,8 @@ Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and op
 | `transactions` | `transaction(&block)` | Yield once inside the host transaction. Propagate exceptions and roll back all writes. |
 | `audit` | `append(event:)` | Append the event and authenticated actor in that transaction. Raise on failure. |
 | `citations` (optional) | `fetch_many(ids:)` or [PostgresCitations](CITATIONS.md) | Resolve visible citation IDs to `Pglpg::Knowledge::CitationLink` values. The PostgreSQL adapter also persists attributions. |
+
+Configure `resolutions:` with [PostgresResolutions](DECISIONS.md) to record decisions. Supply a shared signing key, a review revision callback, actor graph refs, resolution visibility and a `permissions.resolve?` grant. Keep pointer repair behind the separate `permissions.rebuild_resolutions?` grant.
 
 An optional `assertions:` store enables [recording and projection](ASSERTIONS.md). Provide `actors.current_id`, an explicit `permissions.record?` grant, and batch permissions for source revisions and logical assertion IDs. The assertion table belongs to the host. The default projection uses a single keyed edge.
 
@@ -39,6 +41,7 @@ Question filters may include `state: :pending` and `subject:`. List adds `page:`
 | Assertion ID, immutable provenance, question ID and membership | Host persistence adapter using one transactional writer per record |
 | Immutable material binding and reference ID | Host reference store on the graph connection |
 | Confirmed citations and optional suggestion history | Host citation store with immutable attribution rows |
+| Decisions, considered assertions, selected citations and current question pointers | Host resolution store under the question lock |
 | Graph links such as ASSERTS | Projection writer using the same transaction and stable authoritative IDs |
 | Audit events | Host audit adapter |
 

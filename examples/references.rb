@@ -43,6 +43,8 @@ module ReferenceExample
       key :assertion_id
     end
     Pglpg::Knowledge::PostgresCitations.declare_on(self)
+    node :Agent
+    Pglpg::Knowledge::PostgresResolutions.declare_on(self)
   end
 
   def self.create!

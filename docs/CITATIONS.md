@@ -34,7 +34,7 @@ session.validate(first.statement, stage: :acceptance, citation_ids: [support.id]
 session.validate(second.statement, stage: :acceptance, citation_ids: [opposite.id])
 ```
 
-Configure `constraint :citation_required, on: %i[acceptance publishing]` on the property to require support. The first selection above supplies support. The second supplies only contradiction. Validation compares the complete authorized statement identity, including scope, qualifiers and value. It ignores unrelated selections, suggestions and invisible records. This check previews eligibility. A decision writer still needs to recheck every selected ID and the complete review snapshot inside its transaction.
+Configure `constraint :citation_required, on: %i[acceptance publishing]` on the property to require support. The first selection above supplies support. The second supplies only contradiction. Validation compares the complete authorized statement identity, including scope, qualifiers and value. It ignores unrelated selections, suggestions and invisible records. This check previews eligibility. The [decision writer](DECISIONS.md) rechecks selected IDs and the review snapshot inside the transaction.
 
 With this adapter, `counts.evidence` counts distinct visible reference IDs across confirmed supporting and contradicting citations. A shared passage counts once at question level and once on each affected candidate. The host continues to supply independent source and report identities. Evidence counts convey neither stance nor acceptance.
 

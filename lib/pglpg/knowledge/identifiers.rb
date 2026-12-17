@@ -19,6 +19,7 @@ module Pglpg
     AssertionId = Data.define(:value) { include Identifier }
     CitationId = Data.define(:value) { include Identifier }
     SuggestionId = Data.define(:value) { include Identifier }
+    ResolutionId = Data.define(:value) { include Identifier }
     ReferenceId = Data.define(:value) { include Identifier }
     QuestionId = Data.define(:value) { include Identifier }
   end
