@@ -18,7 +18,7 @@ module Pglpg
       def endpoints_many(context, ids)
         result = {}
         ids.each_slice([500, Pglpg.configuration.max_rows].min) do |batch|
-          links = context.match.node(:source).out(:ASSERTS, :claim, edge: :link)
+          links = context.match.node(:source).out(:ASSERTS, :claim, :CanonicalStatement, edge: :link)
                          .where(link: { assertion_id: batch }).return(:link).to_a
           links.each do |row|
             link = row.fetch(:link)

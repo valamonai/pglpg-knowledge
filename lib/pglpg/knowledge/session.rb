@@ -99,6 +99,13 @@ module Pglpg
         end
       end
 
+      def accepted_facts(subjects: nil, property: nil, question_ids: nil, object: nil, limit: 50)
+        raise ConfigurationError, "configure a resolution store" unless @host.resolutions
+
+        reader = AcceptedFacts.new(self, @host, @domain, @scope, assertions(batch: true), citations, @registry)
+        reader.page(subjects:, property:, question_ids:, object:, limit:)
+      end
+
       def review(question_id) = resolutions.review(question_id)
       def resolutions_for(question_id) = resolutions.history(question_id)
       def rebuild_resolutions(question_id) = resolutions.rebuild(question_id)
@@ -194,11 +201,11 @@ module Pglpg
         References.new(self, @host, @domain, @scope) { |ids| batch(:materials, ids) }
       end
 
-      def assertions
+      def assertions(batch: false)
         authorize!
         raise AccessDenied unless @host.projects.identity_domain(**@scope) == @domain
 
-        Assertions.new(self, @registry, @host, @domain, @scope)
+        Assertions.new(self, @registry, @host, @domain, @scope, batch:)
       end
 
       # Never cache a membership decision in a long-lived query or session.

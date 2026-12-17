@@ -8,6 +8,7 @@ First release candidate for Ruby 4.0+, pglpg 0.5.x and pglpg-statements 0.1.x. P
 - Verify the published minimum versions of both dependencies from RubyGems and run all examples and the complete suite against the installed package.
 - Recheck historical calendar mappings written with pre-release Statements builds against their sources before backfill. See the [migration instructions](docs/RELEASING.md#integrating-a-host).
 
+- Add [batched current facts](docs/ACCEPTED_FACTS.md) through `session.accepted_facts`. Read up to 500 subjects or question IDs with verified evidence, optional object filtering and an authorized overflow check. Requires an existing PostgreSQL decision store and repeatable read or stronger isolation. No migration required.
 - Add opt-in [review after retirement](docs/RETIREMENT.md) with `session.review_after_retirement` and `session.resolve_after_retirement`. Require a separate grant, exact historical evidence, current cited support and a transactional audit for each new decision.
 - Recheck host provenance for every considered input before showing a decision, including [retired revisions](docs/DECISIONS.md#when-a-cited-revision-retires). Withhold unverifiable decisions across live reviews, indexed questions and history.
 - Add [knowledge views](docs/VIEWS.md) for current candidates, conflicts, accepted facts and decision history. Preserve original claims, qualifiers and selected evidence under current permissions. Batch resolution reads and graph verification.

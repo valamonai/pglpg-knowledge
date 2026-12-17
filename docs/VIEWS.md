@@ -2,6 +2,8 @@
 
 Which venue did the reviewer accept, and which page supported that choice? The [match example](../examples/views.rb) follows the correction from Cedar Hill to Oak Park. Run `bundle exec ruby examples/views.rb` with `PGLPG_KNOWLEDGE_DATABASE_URL` pointing at an empty disposable database.
 
+For current answers across several subjects or questions, see [batched accepted facts](ACCEPTED_FACTS.md). That reader can filter by the accepted object and probe for another visible result under the same snapshot.
+
 ## Read an answer
 
 ```ruby

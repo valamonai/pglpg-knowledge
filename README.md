@@ -6,7 +6,7 @@ Record immutable source assertions in PostgreSQL and reuse a canonical statement
 
 Trace [source provenance](docs/PROVENANCE.md) from a claim to its primary sources. Follow a withdrawn version to dependent claims and decisions. The [interview example](examples/provenance.rb) shows how five publications can share one origin.
 
-Read [accepted facts and decision history](docs/VIEWS.md) by subject and property or by question ID. The [match example](examples/views.rb) follows a venue correction back to its original programme and keeps an injury count scoped to a team and period.
+Read [accepted facts and decision history](docs/VIEWS.md) by subject and property or by question ID. Use [batched accepted facts](docs/ACCEPTED_FACTS.md) for an ordered set of subjects or questions. The [match example](examples/views.rb) follows a venue correction back to its original programme and keeps an injury count scoped to a team and period.
 
 ## Example
 
