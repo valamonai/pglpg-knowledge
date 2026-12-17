@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- Add [versioned material and reusable references](docs/REFERENCES.md) through `session.locate`, `session.reference` and `session.references_for`.
+- Distinguish a live URL from an immutable file or timed capture. Select a whole item, page, paragraph, quote, text range, image region or media interval.
+- Store protected selectors separately from graph keys and recheck version and passage visibility on lookup.
 - Add optional `PostgresQuestions` with stable question IDs, current claim memberships and transactional replay via `session.reproject(id)`.
 - Return visible candidates, independent report, source and evidence counts, conflicts and standing answers through `session.questions`. Reopen reviewed questions on new disagreement.
 - Include a runnable [five-scorecard example](examples/questions.rb) and [host integration guide](docs/QUESTIONS.md).
