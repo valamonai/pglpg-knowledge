@@ -43,11 +43,13 @@ With the [source provenance adapter](PROVENANCE.md), `session.provenance_for(que
 ```ruby
 query = session.questions.pending.for_subject(artwork)
 page = query.page(2).per(25)
+page.ids
 page.to_a
 page.count
+query.summary
 session.questions.find(question_id)
 ```
 
-Queries are immutable. Only `to_a`, `count` and `find` execute. Pages start at 1 and default to 25 rows. Both pagination arguments must be positive integers. Counts and lookup retain state and subject filters and ignore page bounds. A row must expose a typed `id`. `find` accepts only a QuestionId and returns nil for an absent or hidden question. The host supplies the remaining row fields. The [PostgreSQL question adapter](QUESTIONS.md) returns viewer-specific candidates, counts, conflicts, state and standing answers.
+Queries are immutable. Only `ids`, `to_a`, `count`, `summary` and `find` execute. Use `pending`, `reviewed`, `conflicting`, `for_subject`, `for_property`, `for_project` and `search` to filter. Use `order(:asc)` or `order(:desc)` for stable ID order. The [queue guide](QUEUE.md) covers summary fields, refreshes and visibility. Pages start at 1 and default to 25 rows. Both pagination arguments must be positive integers. Counts, summary and lookup retain all filters and ignore page bounds. A row must expose a typed `id`. `find` accepts only a QuestionId and returns nil for an absent or hidden question. The host supplies the remaining row fields. The [PostgreSQL question adapter](QUESTIONS.md) returns viewer-specific candidates, counts, conflicts, state and standing answers.
 
 Missing permission adapters, invalid grants and revoked project membership fail closed with `AccessDenied`. A malformed host response raises `AdapterError`. The host must enforce [record visibility](HOST.md) inside its own queries.

@@ -2,6 +2,10 @@
 
 ## 0.1.0 (unreleased)
 
+- Add the optional [PostgresQueue](docs/QUEUE.md) and `session.refresh_queue!` to index authorized questions. Recheck new and changed questions before pagination.
+- Add `questions.reviewed`, `conflicting`, `for_property`, `for_project`, `search`, `order`, `ids` and `summary`. For example, `session.questions.pending.for_subject(match).page(1).per(25).ids` returns the first page of visible pending IDs.
+- Include a [queue example](examples/queue.rb) and [measurements for 80,000 questions](docs/QUEUE_BENCHMARK.md).
+
 - Trace [source provenance](docs/PROVENANCE.md) across quotations, derivations, revisions and primary sources with bounded, permission-aware graph reads.
 - Distinguish reports, publications, primary sources and assessed independence. Find which claims and decisions depend on a withdrawn version in the [interview example](examples/provenance.rb).
 

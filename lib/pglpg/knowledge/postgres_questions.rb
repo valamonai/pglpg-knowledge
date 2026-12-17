@@ -40,12 +40,16 @@ module Pglpg
         end
       end
 
-      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil)
+      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil, queue: nil, facets: nil)
         @questions = questions
         @memberships = memberships
         @contributions = contributions
         @current = current
         @provenance = provenance
+        raise ConfigurationError, "expected PostgresQueue" unless queue.nil? || queue.is_a?(PostgresQueue)
+
+        @queue = queue
+        @facets = facets
         @resolution = resolution
         freeze
       end
@@ -123,22 +127,45 @@ module Pglpg
           selection = @questions.where(identity_domain: domain)
           selection = selection.where(subject_id: filters[:subject].id) if filters[:subject]
           selection = selection.where(id: filters[:id].value) if filters[:id]
+          selection = selection.where(property_id: filters[:property].to_s) if filters[:property]
           review = QuestionReview.new(registry, domain, @provenance, host_snapshot ? @resolution : nil, context:, project:)
-          visible = selection.find_in_batches(batch_size: 50).lazy.flat_map do |rows|
+          match = QuestionSelection.new(filters, @facets, context:, project:)
+          load = lambda do |rows|
             items = eligible(rows, assertions, review, context:, project:)
-            items = resolutions.decorate(items, rows) if resolutions
-            citations ? citations.with_counts(items) : items
+            resolutions ? resolutions.decorate(items, rows) : items
           end
-          visible = visible.select(&:pending?) if filters[:state] == :pending
-          case operation
-          when :find then visible.first
-          when :count then visible.count
-          when :list then visible.drop((filters[:page] - 1) * filters[:per]).take(filters[:per]).to_a
+          raise ConfigurationError, "configure a queue index" if operation == :refresh && !@queue
+
+          if @queue && operation != :find
+            raise AccessDenied unless block_given?
+
+            yield
+            result = @queue.fetch(selection, match, operation, context:, domain:, project:, &load)
+          end
+          result ||= scan(selection, match, operation, &load)
+          if citations && operation == :list
+            citations.with_counts(result)
+          elsif citations && operation == :find && result
+            citations.with_counts([result]).first
+          else
+            result
           end
         end
       end
 
       private
+
+      def scan(selection, match, operation, &load)
+        rows = selection.find_in_batches(batch_size: 50, order: match.order)
+        visible = rows.lazy.flat_map(&load).select { |item| match.match?(item) }
+        case operation
+        when :find then visible.first
+        when :count then visible.count
+        when :summary then match.summary(visible)
+        when :ids then visible.drop(match.offset).take(match.per).map(&:id).to_a
+        when :list then visible.drop(match.offset).take(match.per).to_a
+        end
+      end
 
       def connection(context)
         db = context.graph.connection

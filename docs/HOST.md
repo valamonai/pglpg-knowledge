@@ -13,7 +13,7 @@ Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and op
 | `projects` | `fetch_many(ids:)`, `identity_domain` | Return visible projects and a stable nonblank domain string for canonical identity. |
 | `sources` | `fetch_many(ids:)` | Return authorized immutable source revisions keyed by revision ID. |
 | `materials` | `fetch_many(ids:)` | Return authorized material versions keyed by version ID. |
-| `questions` | `fetch(operation:, filters:)` | Execute viewer-specific indexed queries for `:list`, `:count` and `:find`. |
+| `questions` | `fetch(operation:, filters:)` | Execute viewer-specific queries for `:list`, `:ids`, `:summary`, `:count` and `:find`. |
 | `transactions` | `transaction(&block)` | Yield once inside the host transaction. Propagate exceptions and roll back all writes. |
 | `audit` | `append(event:)` | Append the event and authenticated actor in that transaction. Raise on failure. |
 | `citations` (optional) | `fetch_many(ids:)` or [PostgresCitations](CITATIONS.md) | Resolve visible citation IDs to `Pglpg::Knowledge::CitationLink` values. The PostgreSQL adapter also persists attributions. |
@@ -32,7 +32,7 @@ The batch kind is the adapter name. Authorize the IDs together and reapply visib
 
 For a built-in implementation, configure [PostgresQuestions](QUESTIONS.md) together with PostgresAssertions. This adds transactional question indexing and replay to assertion writes.
 
-Question filters may include `state: :pending` and `subject:`. List adds `page:` and `per:`. Find adds a typed `id:`. Compute membership, current status and conflicts from visible candidates in one consistent snapshot. Resolve an effective decision before testing its visibility to prevent a hidden replacement from revealing an earlier answer. Apply eligibility before ordering, counting and pagination. Include a stable ID as the final ordering key. Return an array of distinct questions, a nonnegative count, or one question or nil, respectively. Never expose hidden material in aggregates.
+Question filters may include `state:`, `conflicting:`, `subject:`, `property:`, `project:` and `search:`. List and ID pages add `page:`, `per:` and optional `order:`. Find adds a typed `id:`. Compute membership, current status and conflicts from visible candidates in one consistent snapshot. Resolve an effective decision before testing its visibility to prevent a hidden replacement from revealing an earlier answer. Apply eligibility before ordering, counting and pagination. Include a stable ID as the final ordering key. Return an array of distinct questions or typed IDs, a nonnegative count, a `QueueSummary` or one question or nil for lookup. See the [indexed queue](QUEUE.md) for the access key and refresh contract. Never expose hidden material in aggregates.
 
 ## Ownership and transaction boundary
 

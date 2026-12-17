@@ -12,6 +12,46 @@ module Pglpg
       end
 
       def pending = where(state: :pending)
+      def reviewed = where(state: :reviewed)
+      def conflicting = where(conflicting: true)
+
+      def for_property(name)
+        raise ArgumentError, "expected a property symbol" unless name.is_a?(Symbol)
+
+        where(property: name)
+      end
+
+      def for_project(key)
+        unless [String, Symbol, Integer].any? { |type| key.is_a?(type) } && !key.to_s.strip.empty?
+          raise ArgumentError, "expected a project key"
+        end
+
+        where(project: -key.to_s)
+      end
+
+      def search(text)
+        unless text.is_a?(String) && text.valid_encoding? && !text.strip.empty? && !text.include?("\0")
+          raise ArgumentError, "expected search text"
+        end
+
+        where(search: -text.strip.downcase)
+      end
+
+      def order(direction)
+        raise ArgumentError, "expected :asc or :desc" unless %i[asc desc].include?(direction)
+
+        where(order: direction)
+      end
+
+      def summary
+        result = @fetch.call(:summary, criteria.freeze)
+        unless result.is_a?(QueueSummary) && result.total.is_a?(Integer) && result.total >= 0 &&
+               [result.pending, result.conflicting].all? { |n| n.is_a?(Integer) && n.between?(0, result.total) }
+          raise AdapterError, "expected a queue summary"
+        end
+
+        result
+      end
       def page(number) = where(page: positive(number))
       def per(number) = where(per: positive(number))
 
@@ -23,8 +63,18 @@ module Pglpg
         where(subject: ref)
       end
 
+      def ids
+        items = @fetch.call(:ids, page_filters)
+        unless items.is_a?(Array) && items.size <= @filters.fetch(:per, 25) &&
+               items.all?(QuestionId) && items.uniq.size == items.size
+          raise AdapterError, "expected a page of distinct question IDs"
+        end
+
+        items
+      end
+
       def to_a
-        rows = @fetch.call(:list, { page: 1, per: 25 }.merge(@filters).freeze)
+        rows = @fetch.call(:list, page_filters)
         unless rows.is_a?(Array) && rows.size <= @filters.fetch(:per, 25) &&
                rows.all? { |row| question?(row) } && rows.map(&:id).uniq.size == rows.size
           raise AdapterError, "expected one page of distinct questions"
@@ -51,7 +101,8 @@ module Pglpg
 
       private
 
-      def criteria = @filters.except(:page, :per)
+      def page_filters = { page: 1, per: 25 }.merge(@filters).freeze
+      def criteria = @filters.except(:page, :per, :order)
       def question?(item) = item.respond_to?(:id) && item.id.is_a?(QuestionId)
       def where(**filters) = self.class.new(@graph, @filters.merge(filters), &@fetch)
 

@@ -57,9 +57,9 @@ Each visible question exposes its typed `id`, `subject`, `property`, `state`, `c
 
 With [PostgresCitations](CITATIONS.md) enabled, visible attributed references determine evidence counts. The provenance callback continues to control eligibility, report IDs and source IDs.
 
-The adapter reads questions in UUID order and checks eligibility before filtering by pending state, counting and paginating. Empty questions are invisible. Use the exact lowercase UUID returned by the adapter. The public result omits global lock versions and raw decision pointers. Each standalone read uses Repeatable Read. For several reads that must agree, open a host transaction at that isolation level before querying. An existing transaction controls its own isolation.
+The adapter reads questions in stable UUID order and checks eligibility before filtering by pending state, counting and paginating. Empty questions are invisible. Use the exact lowercase UUID returned by the adapter. The public result omits global lock versions and raw decision pointers. Each standalone read uses Repeatable Read. For several reads that must agree, open a host transaction at that isolation level before querying. An existing transaction controls its own isolation.
 
-This implementation reads batches of 50 questions, batches keyed edges and source grants, and checks each distinct original canonical claim in a batch through the graph. Large counts can still traverse the full eligible domain. The example tests cover correctness and repeated reports. They do not establish large-queue latency.
+The live reader processes batches of 50 questions, batches keyed edges and source grants, and checks each distinct original canonical claim in a batch through the graph. Large counts can traverse the full eligible domain. Configure the optional [queue index](QUEUE.md) to serve counts, ordered page IDs and summaries from a visibility-specific projection. See the [queue measurements](QUEUE_BENCHMARK.md).
 
 ## Writes and replay
 
