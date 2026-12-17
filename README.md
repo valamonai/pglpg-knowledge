@@ -2,7 +2,7 @@
 
 Configure how people review typed statements. A museum can select one current gallery for an artwork while recognizing several curators. A tournament can review a count separately for each team and period.
 
-This development version provides stage-specific validation, comparison rules, stable ID types, viewer-bound adapter calls and a query interface. The host supplies storage and authorization. Ingestion, evidence attribution, decisions and a PostgreSQL queue implementation are future work.
+Record immutable source assertions in PostgreSQL and reuse a canonical statement for equivalent observations. A source revision and its field references describe where an observation came from. Reviewers can apply stage-specific validation and comparison rules. Evidence attribution, decisions and a persistent review queue remain future work.
 
 ## Example
 
@@ -36,11 +36,11 @@ knowledge.questions.find(Pglpg::Knowledge::QuestionId.new("gallery-1"))
 
 A single-choice property may have competing candidates. Its policy describes how many answers can be accepted in one comparison scope. The vocabulary defines that scope. [Tournament](examples/tournament.rb) uses team and period. [Collection](examples/collection.rb) includes a runnable read-only adapter.
 
-See the [public contract](docs/API.md), [review policies](docs/POLICIES.md), [host responsibilities](docs/HOST.md) and [changelog](CHANGELOG.md).
+See [recording assertions](docs/ASSERTIONS.md), the [public contract](docs/API.md), [review policies](docs/POLICIES.md), [host responsibilities](docs/HOST.md) and [changelog](CHANGELOG.md).
 
 ## Development
 
-Use Ruby 4.0 or later. Bundler pins a public development commit of [pglpg-statements](https://github.com/valamonai/pglpg-statements) alongside [pglpg](https://github.com/valamonai/pglpg) 0.5.x. Set `STATEMENTS_PATH` to test a local checkout instead. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The examples and contract tests run without Rails or a database connection.
+Use Ruby 4.0 or later. Bundler pins a public development commit of [pglpg-statements](https://github.com/valamonai/pglpg-statements) alongside [pglpg](https://github.com/valamonai/pglpg) 0.5.x. Set `STATEMENTS_PATH` to test a local checkout instead. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The basic examples and contract tests run without Rails or a database connection. To include the PostgreSQL 18 tests, set `PGLPG_KNOWLEDGE_DATABASE_URL` to a dedicated test database before running the suite. The [recording example](examples/recording.rb) uses that same variable. Use a separate database for the [projection benchmark](docs/PROJECTIONS.md).
 
 ```sh
 bundle install

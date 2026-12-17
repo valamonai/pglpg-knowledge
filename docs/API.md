@@ -16,6 +16,10 @@ Both declarations take an optional `version:` and default to the highest registe
 
 `session.transaction { |audit| ... }` delegates to the host. Call `audit.call(event)` within the block for a transaction-scoped audit append. Let exceptions propagate to the transaction owner. A retained callback raises `AdapterError` after the block exits.
 
+## Source assertions
+
+With an assertion store configured, `session.record` returns an immutable assertion. Use `session.assertion(id)` for the original, `session.current_claim(id)` for a visible redirect and `session.reproject(id)` to restore a missing graph link. See [assertions](ASSERTIONS.md) for the API, retry key and permission contract.
+
 ## Logical IDs and read queries
 
 `Pglpg::Knowledge::QuestionId.new(value)` and `Pglpg::Knowledge::AssertionId.new(value)` wrap an opaque nonblank string or positive integer. The stored value and `to_s` are strings. Equal textual values compare equal only within the same ID type. The authoritative store allocates each ID once and retains it across rebuilds. The host maps IDs to physical keys. For instance, the tournament example uses an integer assertion key.
