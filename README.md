@@ -42,15 +42,28 @@ A single-choice property may have competing candidates. Its policy describes how
 
 See [recording assertions](docs/ASSERTIONS.md), the [public contract](docs/API.md), [review policies](docs/POLICIES.md), [host responsibilities](docs/HOST.md) and [changelog](CHANGELOG.md).
 
+## Installing and evaluating 0.1.0
+
+The package targets Ruby 4.0+, pglpg 0.5.x, pglpg-statements 0.1.x and PostgreSQL 18+ for persistence. Rails is optional. The [release review](docs/RELEASE-0.1.0.md) lists checks still required before publication. For a local candidate use the [clean installation procedure](docs/RELEASING.md).
+
+Two complete hosts share the PostgreSQL adapters and use different review rules. Each starts in an empty disposable database, indexes the queue, selects versioned citations, verifies a decision and rolls back.
+
+- [Historical research](examples/historical_research.rb) accepts two contributors to one manuscript. Both need independent attribution.
+- [Financial reporting](examples/financial_reporting.rb) accepts one amount per year, normalizes units and records an evidence-backed restatement without exposing it to a reader lacking clearance.
+
+Read the [integration and migration checklist](docs/RELEASING.md#integrating-a-host) before using an indexed queue. A decision records an authorized selection under the host's policy. The host owns source authenticity, retention, authorization and publication.
+
 ## Development
 
-Use Ruby 4.0 or later. Bundler pins a public development commit of [pglpg-statements](https://github.com/valamonai/pglpg-statements) alongside [pglpg](https://github.com/valamonai/pglpg) 0.5.x. Set `STATEMENTS_PATH` to test a local checkout instead. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The basic examples and contract tests run without Rails or a database connection. To include the PostgreSQL 18 tests, set `PGLPG_KNOWLEDGE_DATABASE_URL` to a dedicated test database before running the suite. The [recording](examples/recording.rb), [five scorecards](examples/questions.rb), [queue](examples/queue.rb), [reference](examples/references.rb), [citation](examples/citations.rb), [decision](examples/decisions.rb), [provenance](examples/provenance.rb) and [views](examples/views.rb) examples use that variable. Use a separate database for the [projection benchmark](docs/PROJECTIONS.md).
+Use Ruby 4.0 or later. Bundler pins the [Statements 0.1.0 candidate](https://github.com/valamonai/pglpg-statements/pull/8) alongside [pglpg](https://github.com/valamonai/pglpg) 0.5.x. Set `STATEMENTS_PATH` to test a local checkout or use `RELEASED_STATEMENTS=1` in a clean checkout after publication. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The basic examples and contract tests run without Rails or a database connection. To include the PostgreSQL 18 tests, set `PGLPG_KNOWLEDGE_DATABASE_URL` to a dedicated test database before running the suite. The [recording](examples/recording.rb), [five scorecards](examples/questions.rb), [queue](examples/queue.rb), [reference](examples/references.rb), [citation](examples/citations.rb), [decision](examples/decisions.rb), [provenance](examples/provenance.rb) and [views](examples/views.rb) examples use that variable. Use a separate database for the [projection benchmark](docs/PROJECTIONS.md).
 
 ```sh
 bundle install
 bundle exec rspec --order random
 bundle exec ruby examples/collection.rb
 bundle exec ruby examples/tournament.rb
+bundle exec ruby examples/historical_research.rb
+bundle exec ruby examples/financial_reporting.rb
 gem build pglpg-knowledge.gemspec --strict
 ```
 

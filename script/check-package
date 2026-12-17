@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+: "${PGLPG_KNOWLEDGE_DATABASE_URL:?Set a dedicated empty PostgreSQL test database}"
+root="$PWD"
+consumer="$(mktemp -d)"
+trap 'rm -rf "$consumer"' EXIT
+mkdir -p pkg "$consumer/vendor/cache"
+version="$(ruby -r./lib/pglpg/knowledge/version -e 'print Pglpg::Knowledge::VERSION')"
+archive="$root/pkg/pglpg-knowledge-$version.gem"
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(ruby -rtime -e '
+  date = File.read("CHANGELOG.md")[/^## #{Regexp.escape(ARGV.fetch(0))} \((\d{4}-\d{2}-\d{2})\)$/, 1]
+  abort "date the changelog first" unless date
+  print Time.iso8601(date + "T00:00:00Z").to_i
+' "$version")}"
+gem build pglpg-knowledge.gemspec --strict --output "$archive"
+ruby script/verify-package.rb "$archive"
+
+# Populate the offline cache without inheriting old companion builds.
+for file in vendor/cache/*.gem; do
+  [[ -f "$file" ]] || continue
+  case "$(basename "$file")" in
+    pglpg-knowledge-*|pglpg-statements-*) continue ;;
+  esac
+  cp "$file" "$consumer/vendor/cache/"
+done
+if [[ -n "${STATEMENTS_GEM:-}" ]]; then
+  ruby -rrubygems/package -rdigest -e '
+    package = Gem::Package.new(ARGV.fetch(0))
+    package.verify
+    abort "wrong Statements package" unless package.spec.full_name == "pglpg-statements-0.1.0"
+    puts "Local Statements candidate, SHA-256 #{Digest::SHA256.file(ARGV[0]).hexdigest}"
+  ' "$STATEMENTS_GEM"
+  cp "$STATEMENTS_GEM" "$consumer/vendor/cache/pglpg-statements-0.1.0.gem"
+else
+  echo "Resolving Statements from the registry"
+fi
+cp "$archive" "$consumer/vendor/cache/"
+cd "$consumer"
+db="$PGLPG_KNOWLEDGE_DATABASE_URL"
+unset BUNDLE_GEMFILE BUNDLE_APP_CONFIG BUNDLE_FROZEN BUNDLE_DEPLOYMENT RUBYLIB RUBYOPT
+unset SOURCE_DATE_EPOCH STATEMENTS_PATH DATABASE_URL PGLPG_KNOWLEDGE_DATABASE_URL
+export BUNDLE_PATH="$consumer/bundle" BUNDLE_USER_HOME="$consumer/bundler" BUNDLE_IGNORE_CONFIG=1
+export BUNDLE_DISABLE_SHARED_GEMS=true
+cat > Gemfile <<GEMS
+source "https://rubygems.org"
+gem "pglpg", "0.5.0"
+gem "pglpg-statements", "0.1.0"
+gem "pglpg-knowledge", "$version"
+GEMS
+bundle install "$@"
+cmp "$archive" "vendor/cache/$(basename "$archive")"
+PGHOST="$consumer/no-database" bundle exec ruby - "$version" <<'RUBY'
+require "pglpg-knowledge"
+require "pglpg/knowledge"
+expected = { "pglpg" => "0.5.0", "pglpg-statements" => "0.1.0", "pglpg-knowledge" => ARGV.fetch(0) }
+expected.each do |name, version|
+  spec = Gem.loaded_specs.fetch(name)
+  abort "wrong #{name}" unless spec.version.to_s == version
+  abort "unexpected source" unless File.realpath(spec.full_gem_path).start_with?(File.realpath(ENV.fetch("BUNDLE_PATH")) + "/")
+end
+abort "unexpected framework" if defined?(Rails) || Gem.loaded_specs.key?("rspec")
+root = Gem.loaded_specs.fetch("pglpg-knowledge").full_gem_path
+Dir[File.join(root, "examples/*.rb")].sort.each { |path| require path }
+abort "unexpected database connection" if ActiveRecord::Base.connected? || PortableHost::Database.connected?
+File.symlink(File.join(root, "examples"), "examples")
+puts "Installed all three packages and loaded examples without Rails, RSpec or PostgreSQL"
+RUBY
+
+# Run installed examples before installing the test framework. The copied
+# suite has no source lib directory and resolves examples inside the gem.
+for name in collection tournament; do
+  PGHOST="$consumer/no-database" bundle exec ruby "examples/$name.rb"
+done
+export PGLPG_KNOWLEDGE_DATABASE_URL="$db"
+for name in recording questions queue references citations decisions provenance views historical_research financial_reporting; do
+  bundle exec ruby "examples/$name.rb"
+done
+cp -R "$root/spec" .
+# Bundler prunes archives not needed by the runtime-only Gemfile.
+for file in "$root"/vendor/cache/{rspec*,diff-lcs-*}.gem; do
+  if [[ -f "$file" ]]; then cp "$file" vendor/cache/; fi
+done
+echo 'gem "rspec", "~> 3.13"' >> Gemfile
+bundle install "$@"
+bundle exec rspec --order random --format progress --format json --out results.json
+ruby -rjson -e '
+  summary = JSON.parse(File.read("results.json")).fetch("summary")
+  abort "incomplete suite" unless summary.fetch("example_count").positive? &&
+                                 summary.fetch("pending_count").zero? && summary.fetch("failure_count").zero?
+  puts "Installed package passed #{summary.fetch("example_count")} examples"
+'
+cp results.json "$root/pkg/installed-rspec.json"
