@@ -4,7 +4,7 @@
 
 ## Compatibility and limits
 
-- Ruby 4.0+, pglpg 0.5.x, pglpg-statements 0.1.x, Active Record 8.1+ and pg 1.5+ via core. Graph storage uses PostgreSQL 18+. No Rails dependency. The clean consumer pins both companion packages at 0.1.0 and pglpg at 0.5.0. The Statements candidate comes from [the reviewed source revision](https://github.com/valamonai/pglpg-statements/commit/cced7a0829ead091afb4e3dcadfff8c1af4806a5). Repeat with the published artifact before release.
+- Ruby 4.0+, pglpg 0.5.x, pglpg-statements 0.1.x, Active Record 8.1+ and pg 1.5+ via core. Graph storage uses PostgreSQL 18+. No Rails dependency. The clean consumer pins both companion packages at 0.1.0 and pglpg at 0.5.0. The consumer downloads [Statements 0.1.0](https://rubygems.org/gems/pglpg-statements/versions/0.1.0) and [core 0.5.0](https://rubygems.org/gems/pglpg/versions/0.5.0) from RubyGems and checks their release digests.
 - The graph uses ordinary nodes, directed edges, keys and properties. Statement identity, evidence attribution, project access and acceptance are companion and host conventions. The gem does not implement general reasoning, establish source authenticity, assess legal or accounting compliance, or authorize publication.
 - The examples use synthetic data. Projects supply their own visibility, retention, capture, redaction, audit and access-revision policies. A recorded supporting citation can establish which passage a reviewer selected. It cannot establish that a source is correct. A source report is distinct from a pinned passage.
 - This candidate requires no new core operations. Keep [the direct index for graph exploration](https://github.com/valamonai/pglpg/pull/31) where the host maintains one synchronously. Assess any generic import API separately.
@@ -13,12 +13,12 @@
 
 | Check | Evidence |
 | --- | --- |
-| Historical research | [Manuscript example](../examples/historical_research.rb) uses a multi-valued entity relation. An incomplete selection fails atomically. Two individually attributed contributors survive reprojection and pointer rebuild. |
+| Historical research | [Manuscript example](../examples/historical_research.rb) uses a multi-valued entity relation. An incomplete selection fails atomically. Two individually attributed contributors survive reprojection and pointer rebuild. A mapped Julian date retains its absolute day, source literal, claim and supporting citation. |
 | Financial reporting | [Filing example](../examples/financial_reporting.rb) normalizes units and groups by year. Two equivalent reports share one candidate. A restricted restatement replaces one annual result without exposing the superseded figure to a lower-clearance reader. |
 | Isolation | Both examples verify indexed IDs and counts against live reads. The suite denies wrong-project access and distinguishes recording from resolving. Runtime examples use installed gems without Rails or RSpec. |
 | Persistence | The upgrade test adds nullable observation times to an existing synthetic assertion table. Identity, recording time and retry behavior survive. Other specs cover immutable records, stale tokens, missing support, withdrawn versions, transactional audits and replay. |
 | Concurrency | Eight dedicated tests cover canonical reuse, overlapping retries, conflicting source mappings, shared questions, references and citations, and reviewer or ingestion races. |
-| Package | CI builds and checks the archive, then reruns the full suite and examples in an isolated consumer. A local candidate archive is a rehearsal. A clean registry install remains a separate gate. |
+| Package | CI builds and checks the archive, then reruns the full suite and examples in an isolated consumer. The only local package is Knowledge. |
 
 ## Measured costs and proposed dispositions
 

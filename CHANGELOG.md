@@ -5,7 +5,8 @@
 First release candidate for Ruby 4.0+, pglpg 0.5.x and pglpg-statements 0.1.x. PostgreSQL adapters require PostgreSQL 18+. Review [installation and migration](docs/RELEASING.md) before adopting the candidate.
 
 - Demonstrate evidence-backed, indexed decisions in [historical research](examples/historical_research.rb) and [financial reporting](examples/financial_reporting.rb) without Rails.
-- Verify package contents, runtime dependencies and an isolated install of all examples and the complete suite.
+- Verify the published minimum versions of both dependencies from RubyGems and run all examples and the complete suite against the installed package.
+- Recheck historical calendar mappings written with pre-release Statements builds against their sources before backfill. See the [migration instructions](docs/RELEASING.md#integrating-a-host).
 
 - Add [knowledge views](docs/VIEWS.md) for current candidates, conflicts, accepted facts and decision history. Preserve original claims, qualifiers and selected evidence under current permissions. Batch resolution reads and graph verification.
 - Store optional event and observation times on assertions and expose recording and decision times. Existing hosts must [add two nullable columns](docs/VIEWS.md#upgrade-an-existing-host).

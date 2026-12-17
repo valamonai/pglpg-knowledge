@@ -4,27 +4,19 @@ See the [candidate review](RELEASE-0.1.0.md), [changelog](../CHANGELOG.md) and [
 
 ## Clean installation check
 
-Use Ruby 4.0+, PostgreSQL 18+ and a fresh disposable database. Start in the source checkout. The consumer runs tests that create and drop tables, including concurrent transactions. Use a different database for benchmarks. The script only builds and checks the package. It creates no tags or registry entries.
+Use Ruby 4.0+, PostgreSQL 18+, network access to RubyGems and two fresh disposable databases. Run these commands from a clean checkout. The suite creates and drops tables and includes concurrent transactions. Reserve a third database for benchmarks. The script builds and checks the package without tagging or publishing it.
 
 ```sh
-export PGLPG_KNOWLEDGE_DATABASE_URL=postgresql:///knowledge_consumer_test
+createdb knowledge_test
 createdb knowledge_consumer_test
 bundle install
-bundle cache
-# Until Statements 0.1.0 is published, use its reviewed gem archive.
-STATEMENTS_GEM=/path/to/pglpg-statements-0.1.0.gem script/check-package --local
+PGLPG_KNOWLEDGE_DATABASE_URL=postgresql:///knowledge_test bundle exec rspec --order random
+PGLPG_KNOWLEDGE_DATABASE_URL=postgresql:///knowledge_consumer_test script/check-package
 ```
 
-After publication, use a clean checkout without a lockfile or cached path dependencies, unset `STATEMENTS_PATH` and `STATEMENTS_GEM`, and run these commands with another empty test database.
+The source checkout uses the gemspec's supported dependency ranges. The isolated consumer starts with only the freshly built Knowledge gem. It fetches pglpg 0.5.0 and [pglpg-statements 0.1.0](https://rubygems.org/gems/pglpg-statements/versions/0.1.0) from RubyGems and checks their SHA-256 digests against the reviewed releases. When raising a minimum version, review the release tag and registry digest together and update the consumer pins and hashes.
 
-```sh
-export RELEASED_STATEMENTS=1
-bundle install
-bundle exec rspec --order random
-script/check-package
-```
-
-The development Gemfile can pin a Git revision. The isolated consumer only uses gem archives and exact versions. The verifier checks the manifest against tracked paths, dependencies, MFA metadata and the package checksum. It requires both entry points, runs the installed examples without Rails, installs RSpec separately, and runs the copied test suite with the installed code and examples. An empty or pending suite fails the check. The outputs in `pkg/` include the archive, SHA-256 file and installed test report.
+The verifier checks the manifest against tracked paths, dependencies, MFA metadata and the package checksum. It keeps the same Ruby interpreter, requires both entry points, runs the installed examples without Rails, installs RSpec separately and runs the copied suite against the installed library and examples. An empty or pending suite fails the check. The outputs in `pkg/` include the archive, SHA-256 file and installed test report.
 
 ## Integrating a host
 
@@ -33,11 +25,12 @@ The development Gemfile can pin a Git revision. The isolated consumer only uses 
 3. Install [questions](QUESTIONS.md), [material versions and references](REFERENCES.md), [citations](CITATIONS.md), [decisions](DECISIONS.md) and optionally the [queue](QUEUE.md). The [portable host](../examples/portable_host.rb) demonstrates the order. Use host-owned migrations and retain triggers, functions, keys and indexes in schema dumps. The example's in-memory catalogs and signing secret are for one isolated run.
 4. Bind an authorized session to each viewer and project. Keep the graph, ledger, queue and audit on one transaction boundary. Use durable material and actor directories. Scope every count, search, page and graph hop. Rotate the queue access revision with access and policy changes, invalidate stale audiences and verify against live reads. Leave indexing off if that guarantee is unavailable.
 5. For existing development tables apply the [observation-time migration](VIEWS.md#upgrade-an-existing-host) before enabling new readers. Leave unknown times null. Refresh the schema cache and prepared statements on existing connections after changing the row shape. A host changing its comparison scope needs an explicit mapping for old question IDs and historical answers. Reconcile ambiguous cases individually.
-6. Test a repeatable migration on an isolated copy. Resolve actors and pin exact source and material versions. Report missing or inaccessible inputs. Require renewed review when historical support cannot be verified. Retain original history. Never attach an approval to every newly split scope or fall back to an older answer when the effective decision is hidden.
-7. Rebuild and compare question membership, latest and effective decision pointers, citations and projections for all grants. Check IDs, page order, hidden inputs, retries and rollback. Preserve independently owned edges. Roll back to the authoritative host readers if any comparison fails. Keep the original records and audit trail while investigating. Do not replay external deliveries.
+6. For pre-release development records that mapped historical calendar dates, check each mapped day against its original source before backfill. Earlier Statements builds could lose the calendar reform setting. The [released codec](https://github.com/valamonai/pglpg-statements/blob/v0.1.0/docs/VALUES.md) preserves the absolute day for new writes. It cannot recover the original mapping from an ambiguous stored date.
+7. Test a repeatable migration on an isolated copy. Resolve actors and pin exact source and material versions. Report missing or inaccessible inputs. Require renewed review when historical support cannot be verified. Retain original history. Never attach an approval to every newly split scope or fall back to an older answer when the effective decision is hidden.
+8. Rebuild and compare question membership, latest and effective decision pointers, citations and projections for all grants. Check IDs, page order, hidden inputs, retries and rollback. Preserve independently owned edges. Roll back to the authoritative host readers if any comparison fails. Keep the original records and audit trail while investigating. Do not replay external deliveries.
 
 ## Release checklist
 
 - Verify the dated changelog, compatibility matrix, independent examples, package and checks in a clean consumer. Review visibility, replay, rollback, concurrent imports, conflicts and performance dispositions with the maintainers. Resolve correctness and authorization regressions before release.
-- Verify the released Statements version from the registry with no local override. Record the exact dependency versions and artifact hashes. Compare the results with the candidate. Replace the development Git pin once registry verification passes.
+- Record the exact released dependency versions and archive hashes verified by the consumer. Compare the package with the reviewed candidate.
 - After approval and a green merge, tag the reviewed merge with an annotated version tag. Rebuild from that tag using the same Ruby and RubyGems versions and timestamp. Compare the package digest before the maintainer publishes using MFA. Verify the registry checksum, reinstall both published gems in a fresh consumer and create the matching GitHub release. Never reuse a published tag or overwrite a released version.

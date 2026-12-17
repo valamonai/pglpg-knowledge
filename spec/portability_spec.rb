@@ -15,6 +15,32 @@ RSpec.describe "Independent PostgreSQL consumers" do
     expect { HistoricalResearch.run(url) }.to output(/Two manuscript authors/).to_stdout
   end
 
+  it "keeps a mapped Julian day and its supporting citation through storage and replay" do
+    graph = HistoricalResearch::Graph
+    PortableHost.run(url, graph) do
+      archive = HistoricalResearch::Archive.new(graph, HistoricalResearch::Policy,
+                                                 PortableHost::Viewer.new("archivist", 2, true, :archive))
+      manuscript = archive.context.insert_node(:Manuscript)
+      day = Date.new(1500, 3, 1, Date::JULIAN)
+      mapped = Pglpg::Statements::Values.date("1500-03-01", calendar: :julian, precision: :day, gregorian: day)
+      statement = { subject: manuscript, property: :dated_on, value: mapped }
+      item = archive.submit("calendar", statement, page: 7)
+      archive.select(item)
+
+      session = archive.session
+      restored = session.reproject(item.assertion_id)
+      expect(restored.claim).to eq(item.claim)
+      expect(restored.statement.value.to_date.jd).to eq(day.jd)
+      session.rebuild_resolutions(item.question_id)
+      archive.verify_queue
+      fact = session.views(question_id: item.question_id).accepted.sole
+      expect(fact.value.to_date.jd).to eq(day.jd)
+      expect(fact.value.literal).to eq("1500-03-01")
+      expect(fact.citations.sole.id).to eq(item.citation_id)
+      expect(archive.submit("second-calendar", statement, page: 9).claim).to eq(item.claim)
+    end
+  end
+
   it "separates periods and keeps a restricted restatement from restoring an outdated value" do
     expect { FinancialReview.run(url) }.to output(/2025 question stays open/).to_stdout
   end
