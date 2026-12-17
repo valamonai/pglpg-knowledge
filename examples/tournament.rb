@@ -12,6 +12,7 @@ module TournamentExample
       subject :Match
       datatype :quantity, integer: true, minimum: 0
       unit :player
+      qualifier :scorecard, :string, scope: false
       qualifier :team, :concept, scope: :required
       qualifier :period, :string, scope: :required
     end
@@ -23,7 +24,12 @@ module TournamentExample
 
   Review = Pglpg::Knowledge.define(vocabulary: Vocabulary) do
     single :played_at
-    single :injury_count
+    single :injury_count do
+      constraint :maximum, 22, on: :ingestion, severity: :warning
+      constraint :maximum, 22, on: %i[acceptance publishing]
+      constraint :required_qualifier, :scorecard, on: :publishing
+      constraint :citation_required, on: %i[acceptance publishing]
+    end
     multiple :participant
   end
 
@@ -50,6 +56,8 @@ end
 if $PROGRAM_NAME == __FILE__
   vocabulary = TournamentExample::Vocabulary
   observations = [1, 1, 2].map { |n| TournamentExample.count(n) }
+  preview = TournamentExample::Review.validate(observations.first, stage: :acceptance)
+  puts "Acceptance checks: #{preview.errors.map(&:rule).join(', ')}"
   puts "Distinct statements: #{observations.map { |s| vocabulary.identity_key(s) }.uniq.size}"
   puts "Comparable groups: #{observations.map { |s| vocabulary.scope_key(s) }.uniq.size}"
   puts "Different periods: #{vocabulary.compare(observations.first, TournamentExample.count(1, period: 'second half'))}"

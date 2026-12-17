@@ -30,6 +30,18 @@ module Pglpg
         Keys.new(vocab.identity_key(checked, domain: @domain), vocab.scope_key(checked, domain: @domain))
       end
 
+      def validate(input, stage:, accepted: [], citation_ids: [])
+        authorize!
+        Validator.new(@registry, @statements, stage).validate(input, accepted:) do |statement|
+          next false unless @host.citations
+
+          target = @registry.vocabulary.identity_key(statement, domain: @domain)
+          batch(:citations, citation_ids).values.any? do |link|
+            link.is_a?(CitationLink) && link.stance == :supports && link.statement_key == target
+          end
+        end
+      end
+
       def actors(ids) = batch(:actors, ids)
       def projects(ids) = batch(:projects, ids)
       def sources(ids) = batch(:sources, ids)

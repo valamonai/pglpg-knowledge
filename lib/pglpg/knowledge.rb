@@ -17,6 +17,8 @@ end
 
 require_relative "knowledge/identifiers"
 require_relative "knowledge/host"
+require_relative "knowledge/constraints"
+require_relative "knowledge/validator"
 require_relative "knowledge/registry"
 require_relative "knowledge/session"
 require_relative "knowledge/questions"
