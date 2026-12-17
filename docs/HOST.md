@@ -4,7 +4,7 @@ The application depends on pglpg-knowledge. Knowledge depends on pglpg-statement
 
 ## Adapter contract
 
-Build `Pglpg::Knowledge::Host.new` with the eight keyword arguments below. Each callback receives `context:` and `project:`. Derive the actor from `context.viewer`. The additional keywords are listed in the table.
+Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and an optional citation adapter. Each callback receives `context:` and `project:`. Derive the actor from `context.viewer`. The additional keywords are listed in the table.
 
 | Adapter | Required methods | Responsibility |
 | --- | --- | --- |
@@ -16,6 +16,9 @@ Build `Pglpg::Knowledge::Host.new` with the eight keyword arguments below. Each 
 | `questions` | `fetch(operation:, filters:)` | Execute viewer-specific indexed queries for `:list`, `:count` and `:find`. |
 | `transactions` | `transaction(&block)` | Yield once inside the host transaction. Propagate exceptions and roll back all writes. |
 | `audit` | `append(event:)` | Append the event and authenticated actor in that transaction. Raise on failure. |
+| `citations` (optional) | `fetch_many(ids:)` | Resolve visible, current citation IDs to `Pglpg::Knowledge::CitationLink` values. |
+
+A [citation requirement](POLICIES.md#citation-checks) uses `permissions.allowed_ids` with `kind: :citations`. Resolve each allowed ID through its authorized, immutable evidence path. Omit stale, missing or inaccessible references and material versions. Return a hash such as `{ 17 => Pglpg::Knowledge::CitationLink.new(key, :supports) }`, using the complete domain-scoped statement identity key from the stored target. Only `:supports` can qualify. Keep `:contradicts` as a separate stance. Never construct the target from the candidate being validated.
 
 The batch kind is the adapter name. Authorize the IDs together and reapply visibility at load time. Only return requested records. The session checks membership again on execution. The host remains responsible for access changes during a query and visibility of every field it returns.
 

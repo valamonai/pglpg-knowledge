@@ -2,9 +2,9 @@
 
 ## Definitions and versions
 
-`Pglpg::Knowledge.define(vocabulary:) { ... }` binds a registry to one `Pglpg::Statements::Vocabulary`. Use `single :name` for one accepted answer per scope or `multiple :name` for coexisting answers. Neither declaration restricts how many candidates may be considered. This release exposes configuration only.
+`Pglpg::Knowledge.define(vocabulary:) { ... }` binds a registry to one `Pglpg::Statements::Vocabulary`. Use `single :name` for one accepted answer per scope or `multiple :name` for coexisting answers. Neither declaration restricts how many candidates may be considered. See [review policies](POLICIES.md) for constraints, scope, comparison and selection validation.
 
-Both declarations take an optional `version:` and default to the highest registered definition at configuration time. Register each earlier version explicitly to review historical data. `review.rule(:name, version: 1)` returns an immutable rule with `property`, `version`, `cardinality` and the definition's `scope`. Duplicate or unconfigured rules raise `ConfigurationError`. Unknown vocabulary properties and versions raise `Pglpg::Statements::ValidationError`.
+Both declarations take an optional `version:` and default to the highest registered definition at configuration time. Register each earlier version explicitly to review historical data. `review.rule(:name, version: 1)` returns an immutable rule with `property`, `version`, `cardinality`, the definition's `scope`, the `conflicts` policy and frozen `constraints`. Duplicate or unconfigured rules raise `ConfigurationError`. Unknown vocabulary properties and versions raise `Pglpg::Statements::ValidationError`.
 
 ## Sessions
 

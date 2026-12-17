@@ -2,7 +2,7 @@
 
 Configure how people review typed statements. A museum can select one current gallery for an artwork while recognizing several curators. A tournament can review a count separately for each team and period.
 
-This development version provides configuration, stable ID types, viewer-bound adapter calls and a query interface. The host supplies storage and authorization. Ingestion, evidence attribution, decisions and a PostgreSQL queue implementation are future work.
+This development version provides stage-specific validation, comparison rules, stable ID types, viewer-bound adapter calls and a query interface. The host supplies storage and authorization. Ingestion, evidence attribution, decisions and a PostgreSQL queue implementation are future work.
 
 ## Example
 
@@ -36,7 +36,7 @@ knowledge.questions.find(Pglpg::Knowledge::QuestionId.new("gallery-1"))
 
 A single-choice property may have competing candidates. Its policy describes how many answers can be accepted in one comparison scope. The vocabulary defines that scope. [Tournament](examples/tournament.rb) uses team and period. [Collection](examples/collection.rb) includes a runnable read-only adapter.
 
-See the [public contract](docs/API.md), [host responsibilities](docs/HOST.md) and [changelog](CHANGELOG.md).
+See the [public contract](docs/API.md), [review policies](docs/POLICIES.md), [host responsibilities](docs/HOST.md) and [changelog](CHANGELOG.md).
 
 ## Development
 
