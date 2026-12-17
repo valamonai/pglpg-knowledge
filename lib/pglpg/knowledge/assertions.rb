@@ -99,8 +99,6 @@ module Pglpg
         verified if verified.size == considered.size
       end
 
-      def visible_snapshot?(considered) = !snapshot_pairs(considered).nil?
-
       def each_current(ids, &block)
         each_verified(ids, historical: nil, &block)
       end

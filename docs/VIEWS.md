@@ -38,6 +38,8 @@ For an entity, `fact.entity?` is true and `fact.value` is the object node ref. T
 
 Call `reviews` once if a screen needs consistent candidates and answers. New reports and citations can change today's review without changing the original evidence selected by a reviewer. Use [session.review](DECISIONS.md) to obtain a token before submitting a decision.
 
+When a [cited revision retires](DECISIONS.md#when-a-cited-revision-retires), the original acceptance may be verifiable in history even when the live answer is empty. Never use the last visible history entry as the current answer.
+
 ## Reconstruct a past decision
 
 ```ruby

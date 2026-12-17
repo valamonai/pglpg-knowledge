@@ -43,9 +43,13 @@ module Pglpg
 
       def history(id)
         @store.transaction(@context) do
-          next [] unless @question.call(id)
+          question = @question.call(id)
+          next [] unless question
 
-          visible(id, @store.ids(id)).values
+          row = @host.questions.review_row(id, context: @context, domain: @domain)
+          next [] unless row
+
+          visible(row, @store.ids(id), current: current_inputs(question)).values
         end
       end
 
@@ -59,10 +63,7 @@ module Pglpg
 
             # Resolve the real pointers even if they used different evidence.
             ids = affected | [row.latest_resolution_id, row.effective_acceptance_id].compact
-            current = question.candidates.each_with_object({}) do |candidate, claims|
-              candidate.assertion_ids.each { |key| claims[key] = candidate.claim }
-            end
-            records = visible(question.id, ids, current:, evidence:)
+            records = visible(row, ids, current: current_inputs(question), evidence:)
             latest, effective = pointers(question, row, records)
             next [] unless latest
 
@@ -123,11 +124,17 @@ module Pglpg
         @store.token(parts, **@scope, question:)
       end
 
+      def current_inputs(question)
+        question.candidates.each_with_object({}) do |candidate, claims|
+          candidate.assertion_ids.each { |key| claims[key] = candidate.claim }
+        end
+      end
+
       def pointers(question, row, records = nil)
         ids = [row.latest_resolution_id, row.effective_acceptance_id].compact.uniq
         return [nil, nil] if ids.empty?
 
-        records ||= visible(question.id, ids)
+        records ||= visible(row, ids, current: current_inputs(question))
         latest = records[row.latest_resolution_id]
         effective = records[row.effective_acceptance_id]
         return [nil, nil] unless latest && (!row.effective_acceptance_id || effective)
@@ -147,10 +154,11 @@ module Pglpg
         QuestionReview.apply(question, decision)
       end
 
-      def visible(question_id, ids, **verified)
+      def visible(question_row, ids, **verified)
         requested = ids.map { |id| ResolutionId.new(id) }.freeze
         return {} if requested.empty?
 
+        question_id = QuestionId.new(question_row.id)
         grants = @host.permissions.allowed_ids(**@scope, kind: :resolutions, ids: requested)
         raise AccessDenied unless grants.is_a?(Array) && (grants - requested).empty?
 
@@ -166,14 +174,19 @@ module Pglpg
             actor = actors[row.actor_id]
             next unless actor.respond_to?(:ref) && actor.ref == @context.graph.ref(:node, row.actor_node_id)
 
-            record = block_given? ? yield(event) : materialize(question_id, event, **verified)
+            record = block_given? ? yield(event) : materialize(question_row, event, **verified)
             records[id.value] = record if record
           end
         end
         records
       end
 
-      def materialize(question_id, event, current: {}, evidence: {})
+      def recorded_question(row, pairs)
+        @host.questions.recorded_question(row, pairs, **@scope, domain: @domain, registry: @registry)
+      end
+
+      def materialize(question_row, event, current: {}, evidence: {})
+        question_id = QuestionId.new(question_row.id)
         row = event.row
         inputs = event.inputs
         ids = event.ids
@@ -186,7 +199,12 @@ module Pglpg
           claims << claim if accepted
         end
         historical = considered.reject { |key, claim| current[key] == claim }
-        return unless historical.empty? || @assertions.visible_snapshot?(historical)
+        # Current inputs already passed the host's provenance and question
+        # scope checks. Apply the same checks to any pinned inputs left over.
+        unless historical.empty?
+          pairs = @assertions.snapshot_pairs(historical)
+          return unless pairs && recorded_question(question_row, pairs)
+        end
 
         claims = claims.uniq.freeze
         citations = ids.filter_map { |id| evidence[id] }
