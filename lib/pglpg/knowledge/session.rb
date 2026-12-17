@@ -45,8 +45,8 @@ module Pglpg
         end
       end
 
-      def record(statement:, source_revision:, fields:, mapping:, activity:, extractor:)
-        assertions.record(statement:, source_revision:, fields:, mapping:, activity:, extractor:)
+      def record(statement:, source_revision:, fields:, mapping:, activity:, extractor:, event_at: nil, observed_through: nil)
+        assertions.record(statement:, source_revision:, fields:, mapping:, activity:, extractor:, event_at:, observed_through:)
       end
 
       def assertion(id) = assertions.find(id)
@@ -89,6 +89,14 @@ module Pglpg
         raise ConfigurationError, "expected PostgreSQL questions" unless @host.questions.is_a?(PostgresQuestions)
 
         fetch_questions(:refresh, {}, evidence: true)
+      end
+
+      def views(subject: nil, property: nil, question_id: nil)
+        Views.new(@scope.fetch(:context).graph.name, subject:, property:, question_id:) do |selector, operation, through|
+          raise ConfigurationError, "configure a resolution store" unless @host.resolutions
+
+          ViewReader.new(self, @host, @domain, @scope, assertions, citations, @registry).fetch(selector, operation, through)
+        end
       end
 
       def review(question_id) = resolutions.review(question_id)

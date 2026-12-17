@@ -32,6 +32,10 @@ The [citation adapter](CITATIONS.md) adds `session.cite(question_id:, claim:, su
 
 With [PostgresResolutions](DECISIONS.md), `session.review(question_id)` returns the question, visible citations, latest decision, effective acceptance and a token. Submit `session.resolve(question_id:, token:, action:, claims: [], citation_ids: [], reason: nil)` to append a resolution. Pass the token the reviewer saw. Read authorized history with `session.resolutions_for(question_id)`. A privileged operator can repair decision pointers with `session.rebuild_resolutions(question_id)`.
 
+## Knowledge views
+
+Use `session.views(subject: match, property: :played_at)` for every scope or `session.views(question_id: id)` for one. Each call to `reviews`, `candidates`, `conflicts`, `accepted(as_of: nil)` or `history(as_of: nil)` returns an array under current permissions. An optional `Time` sets an inclusive decision cutoff. See [knowledge views](VIEWS.md) for the result fields, time semantics and required host migration.
+
 ## Source provenance
 
 With the [source provenance adapter](PROVENANCE.md), `session.provenance_for(question_id:, claim:)` returns a candidate's citations, source trace and separate counts. List visible material versions with `session.versions_for(source_ref)`. Follow upstream dependencies with `session.origins_for(version_id)` or downstream claims and decisions with `session.evidence_impact(version_id)`. A traversal that exceeds its authorized result limits raises `TraversalLimit`.

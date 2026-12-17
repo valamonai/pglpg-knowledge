@@ -128,7 +128,17 @@ module Pglpg
         end
         @considered.insert_all!(inputs)
         @selections.insert_all!(citations.map { |item| { resolution_id: id, citation_id: item.id.value } })
-        @rows.create!(**attrs, id:, question_id: question.id.value, position:)
+        # Let PostgreSQL stamp the decision using the same clock as assertions.
+        @rows.insert_all!([{ **attrs, id:, question_id: question.id.value, position: }], record_timestamps: false)
+        id
+      end
+
+      # Determine both pointers in event order before applying any viewer
+      # filter. The position also breaks ties at a common decision timestamp.
+      def timeline(question_ids, through:)
+        rows = @rows.where(question_id: question_ids)
+        rows = rows.where(created_at: ..through) if through
+        rows.order(:question_id, :position).pluck(:question_id, :id, :action).group_by(&:first)
       end
 
       def ids(question_id)
@@ -141,16 +151,37 @@ module Pglpg
              .pluck(:question_id, :id).group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       end
 
-      def find(id, question_id, project)
-        @rows.find_by(id:, question_id: question_id.value, project_key: project.to_s)
-      end
+      Event = Data.define(:row, :inputs, :ids, :links) do
+        def projection(claims, citations)
+          ref, accepted, selected = links
+          return unless exact?(ref, accepted, claims) && exact?(ref, selected, citations.map(&:ref))
 
-      def inputs(id)
-        @considered.where(resolution_id: id).order(:assertion_id).pluck(:assertion_id, :claim_id, :accepted)
-      end
+          ref
+        end
 
-      def selections(id)
-        @selections.where(resolution_id: id).order(:citation_id).pluck(:citation_id).map { |key| CitationId.new(key) }
+        private
+
+        def exact?(ref, paths, expected)
+          paths.size == expected.size && (expected.map { |target| [ref, target] } - paths).empty?
+        end
+      end
+      private_constant :Event
+
+      def events(context, question_id, project, granted)
+        rows = @rows.where(id: granted.map(&:value), question_id: question_id.value, project_key: project.to_s).to_a
+        paths = projections(context, rows)
+        return {} if paths.empty?
+
+        inputs = @considered.where(resolution_id: paths.keys).order(:assertion_id)
+                            .pluck(:resolution_id, :assertion_id, :claim_id, :accepted).group_by(&:first)
+        selections = @selections.where(resolution_id: paths.keys).order(:citation_id)
+                                .pluck(:resolution_id, :citation_id).group_by(&:first)
+        rows.each_with_object({}) do |row, result|
+          next unless paths.key?(row.id)
+
+          ids = selections.fetch(row.id, []).map { |_, key| CitationId.new(key) }
+          result[row.id] = Event.new(row, inputs.fetch(row.id, []).map { |item| item.drop(1) }, ids, paths.fetch(row.id))
+        end
       end
 
       # Replay the entire question, never a viewer-filtered subset.

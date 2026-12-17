@@ -40,6 +40,7 @@ jobs:
           bundle exec ruby examples/citations.rb
           bundle exec ruby examples/decisions.rb
           bundle exec ruby examples/provenance.rb
+          bundle exec ruby examples/views.rb
       - name: Check projection, provenance and the indexed review queue
         env:
           PGPASSWORD: postgres
@@ -49,6 +50,7 @@ jobs:
           createdb -h 127.0.0.1 -U postgres knowledge_bench
           bundle exec ruby bench/assertions.rb
           MATCHES=10 SAMPLES=2 bundle exec ruby bench/queue.rb > /dev/null
+          HISTORY=2 SAMPLES=2 bundle exec ruby bench/views.rb
       - run: bundle exec ruby examples/collection.rb
       - run: bundle exec ruby examples/tournament.rb
       - run: gem build pglpg-knowledge.gemspec --strict

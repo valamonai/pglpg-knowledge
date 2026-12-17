@@ -6,6 +6,8 @@ Record immutable source assertions in PostgreSQL and reuse a canonical statement
 
 Trace [source provenance](docs/PROVENANCE.md) from a claim to its primary sources. Follow a withdrawn version to dependent claims and decisions. The [interview example](examples/provenance.rb) shows how five publications can share one origin.
 
+Read [accepted facts and decision history](docs/VIEWS.md) by subject and property or by question ID. The [match example](examples/views.rb) follows a venue correction back to its original programme and keeps an injury count scoped to a team and period.
+
 ## Example
 
 ```ruby
@@ -42,7 +44,7 @@ See [recording assertions](docs/ASSERTIONS.md), the [public contract](docs/API.m
 
 ## Development
 
-Use Ruby 4.0 or later. Bundler pins a public development commit of [pglpg-statements](https://github.com/valamonai/pglpg-statements) alongside [pglpg](https://github.com/valamonai/pglpg) 0.5.x. Set `STATEMENTS_PATH` to test a local checkout instead. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The basic examples and contract tests run without Rails or a database connection. To include the PostgreSQL 18 tests, set `PGLPG_KNOWLEDGE_DATABASE_URL` to a dedicated test database before running the suite. The [recording](examples/recording.rb), [five scorecards](examples/questions.rb), [queue](examples/queue.rb), [reference](examples/references.rb), [citation](examples/citations.rb), [decision](examples/decisions.rb) and [provenance](examples/provenance.rb) examples use that variable. Use a separate database for the [projection benchmark](docs/PROJECTIONS.md).
+Use Ruby 4.0 or later. Bundler pins a public development commit of [pglpg-statements](https://github.com/valamonai/pglpg-statements) alongside [pglpg](https://github.com/valamonai/pglpg) 0.5.x. Set `STATEMENTS_PATH` to test a local checkout instead. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The basic examples and contract tests run without Rails or a database connection. To include the PostgreSQL 18 tests, set `PGLPG_KNOWLEDGE_DATABASE_URL` to a dedicated test database before running the suite. The [recording](examples/recording.rb), [five scorecards](examples/questions.rb), [queue](examples/queue.rb), [reference](examples/references.rb), [citation](examples/citations.rb), [decision](examples/decisions.rb), [provenance](examples/provenance.rb) and [views](examples/views.rb) examples use that variable. Use a separate database for the [projection benchmark](docs/PROJECTIONS.md).
 
 ```sh
 bundle install

@@ -41,6 +41,8 @@ The last three actions take no claims and allow zero citations. The host handles
 
 `session.resolutions_for(question_id)` returns visible history in decision order. Each `Resolution` records its typed ID, graph ref, question ID, action, accepted claims for this action, actor ID, reason and time. Its `considered` map pins each visible assertion ID to the claim considered at that time. The `assertion_ids` and the explicitly selected `citation_ids` are separate. New reports cannot change an earlier decision.
 
+Use [knowledge views](VIEWS.md) to read the standing answer at a decision time. `session.resolutions_for` starts from a live question. `session.views(question_id: id).history` can also verify the original inputs of decisions whose reports have since retired.
+
 ## Install the PostgreSQL adapter
 
 Use the [assertion](ASSERTIONS.md), [question](QUESTIONS.md), [reference](REFERENCES.md) and [citation](CITATIONS.md) stores on the graph connection. Declare the agent label and citation schema before adding the decision projection. In the host migration, provide table names for all dependencies.

@@ -44,7 +44,8 @@ module Pglpg
             t.bigint :source_id, :claim_id, null: false
             t.text :actor_id, :activity, :extractor, :statement_json, null: false
             t.text :fields, array: true, null: false
-            t.datetime :created_at, null: false, default: -> { "CURRENT_TIMESTAMP" }
+            t.datetime :event_at, :observed_through
+            t.datetime :created_at, null: false, default: -> { "statement_timestamp()" }
             t.index KEY, unique: true, name: "#{name}_retry"
             t.index :claim_id
             t.index :source_id

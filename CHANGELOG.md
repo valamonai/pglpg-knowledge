@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- Add [knowledge views](docs/VIEWS.md) for current candidates, conflicts, accepted facts and decision history. Preserve original claims, qualifiers and selected evidence under current permissions. Batch resolution reads and graph verification.
+- Store optional event and observation times on assertions and expose recording and decision times. Existing hosts must [add two nullable columns](docs/VIEWS.md#upgrade-an-existing-host).
+
 - Add the optional [PostgresQueue](docs/QUEUE.md) and `session.refresh_queue!` to index authorized questions. Recheck new and changed questions before pagination.
 - Add `questions.reviewed`, `conflicting`, `for_property`, `for_project`, `search`, `order`, `ids` and `summary`. For example, `session.questions.pending.for_subject(match).page(1).per(25).ids` returns the first page of visible pending IDs.
 - Include a [queue example](examples/queue.rb) and [measurements for 80,000 questions](docs/QUEUE_BENCHMARK.md).

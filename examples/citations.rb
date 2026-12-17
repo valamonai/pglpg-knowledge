@@ -37,17 +37,17 @@ module CitationExample
     end
   end
 
-  def self.create!
-    ReferenceExample.create!
+  def self.create!(graph: Graph)
+    ReferenceExample.create!(graph:)
     db = Database.lease_connection
-    Knowledge::PostgresAssertions.create_table!(db, table: Assertion.table_name, nodes_table: Graph.nodes_table)
+    Knowledge::PostgresAssertions.create_table!(db, table: Assertion.table_name, nodes_table: graph.nodes_table)
     Knowledge::PostgresQuestions.create_tables!(
       db, questions: Question.table_name, memberships: Membership.table_name, contributions: Contribution.table_name,
-      assertions: Assertion.table_name, nodes_table: Graph.nodes_table
+      assertions: Assertion.table_name, nodes_table: graph.nodes_table
     )
     Knowledge::PostgresCitations.create_table!(
       db, table: Attribution.table_name, questions: Question.table_name, assertions: Assertion.table_name,
-      references: ReferenceExample::Passage.table_name, nodes_table: Graph.nodes_table
+      references: ReferenceExample::Passage.table_name, nodes_table: graph.nodes_table
     )
     db.create_table(Event.table_name) do |t|
       t.string :actor_id, :action, :record_id, null: false
@@ -78,9 +78,7 @@ module CitationExample
       questions = Knowledge::PostgresQuestions.new(
         questions: Question, memberships: Membership, contributions: Contribution, queue:, facets:,
         current: ->(assertion:, **) { !retired.include?(assertion.source_revision) },
-        provenance: lambda do |assertions:, **|
-          assertions.to_h { |item| [item.assertion_id, Knowledge::Provenance.new(item.source_revision, [], [])] }
-        end
+        provenance: method(:report_provenance)
       )
       citations = Knowledge::PostgresCitations.new(model: Attribution, suggestions:) do |context:, reference:, candidate:, assertion:, **|
         level = [levels.fetch(reference.material.id), sources.fetch(assertion.source_revision).level,
@@ -91,6 +89,10 @@ module CitationExample
                                  materials: self, transactions: self, audit: self, questions:, assertions:,
                                  references: reference_store, citations:, resolutions:, provenance:)
       registry.for(context, project:, host:)
+    end
+
+    def report_provenance(assertions:, **)
+      assertions.to_h { |item| [item.assertion_id, Knowledge::Provenance.new(item.source_revision, [], [])] }
     end
 
     def allowed_ids(context:, project:, kind:, ids:)
