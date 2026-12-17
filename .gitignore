@@ -1,0 +1,7 @@
+/.bundle/
+/vendor/
+/Gemfile.lock
+/*.gem
+/pkg/
+/tmp/
+/.rspec_status
