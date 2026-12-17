@@ -36,10 +36,7 @@ module Pglpg
           end.freeze
 
           ids = [row.latest_resolution_id, row.effective_acceptance_id].compact.uniq
-          current = candidates.each_with_object({}) do |candidate, map|
-            candidate.assertions.each { |source| map[source.assertion_id] = candidate.claim }
-          end
-          records = visible(question.id, ids, current:, evidence: citations.index_by(&:id))
+          records = visible(row, ids, current: current_inputs(question), evidence: citations.index_by(&:id))
           latest, effective = pointers(question, row, records)
           facts = facts_for(effective, candidates)
           ReviewView.new(apply(question, latest, effective), candidates, conflicts, latest, effective, facts)
@@ -59,9 +56,8 @@ module Pglpg
           # Select the global endpoint first. An invisible replacement cannot
           # turn an earlier decision into the answer at the requested time.
           events = events.last(1) if last_only
-          id = QuestionId.new(row.id)
           verified = {}
-          snapshots = visible(id, events.flatten.compact.uniq) { |event| pinned(row, event, verified) }
+          snapshots = visible(row, events.flatten.compact.uniq) { |event| pinned(row, event, verified) }
           events.filter_map do |latest_id, effective_id|
             latest = snapshots[latest_id]
             effective = snapshots[effective_id]
@@ -84,7 +80,7 @@ module Pglpg
         pairs = verified[considered] ||= @assertions.snapshot_pairs(considered)
         return unless pairs
 
-        question = @host.questions.recorded_question(row, pairs, **@scope, domain: @domain, registry: @registry)
+        question = recorded_question(row, pairs)
         return unless question
 
         sources = pairs.transform_values(&:first)
@@ -92,7 +88,7 @@ module Pglpg
         citations = @citations.for_inputs({ row.id => question }, sources, ids:)
         return unless citations.size == ids.size
 
-        decision = materialize(question.id, event, current: considered, evidence: citations.index_by(&:id))
+        decision = materialize(row, event, current: considered, evidence: citations.index_by(&:id))
         return unless decision
 
         candidates = candidates_for(question, sources, citations)

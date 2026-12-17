@@ -43,6 +43,39 @@ The last three actions take no claims and allow zero citations. The host handles
 
 Use [knowledge views](VIEWS.md) to read the standing answer at a decision time. `session.resolutions_for` starts from a live question. `session.views(question_id: id).history` can also verify the original inputs of decisions whose reports have since retired.
 
+## When a cited revision retires
+
+A reviewer accepted North Hall using a page from the first register. Another register names South Hall. The order of review and retirement matters.
+
+| Situation | What the reviewer can do |
+| --- | --- |
+| Both reports and their citations are current | Inspect both and use `:replace` with the South Hall claim, its citation and a reason. Retiring the first report later preserves the correction while its original inputs remain verifiable. |
+| A second independent register also names North Hall | Before retirement, use `:reaffirm` with the independent citation to keep North Hall. Agreement alone never changes the evidence selected by a reviewer. |
+| The selected citation already lost its supplying revision | A remaining candidate can appear pending with no live answer. Preserve the unresolved change for an authorized operator. A prior decision can still exist. |
+| A grant, provenance entry or exact material version is unavailable | Withhold the affected decision. Check access and source integrity through authorized channels. An earlier answer cannot take its place. |
+
+For example, in the [match fixture](../examples/views.rb), start with a fresh fixture and run the following inside its transaction.
+
+```ruby
+session = fixture.session
+card = fixture.report("first", property: :played_at, value: fixture.venue("North Hall"))
+first = fixture.accept(fixture.support(card, "register-1"))
+other = fixture.report("second", property: :played_at, value: fixture.venue("South Hall"))
+support = fixture.support(other, "register-2")
+views = session.views(question_id: first.question_id)
+
+# The example host records retirement before the reviewer decides.
+fixture.library.retired << card.source_revision
+session.reproject(card.assertion_id)
+views.accepted                                   # => []
+views.accepted(as_of: first.decided_at).first.resolution == first # => true
+fixture.accept(support, action: :replace, reason: "Checked register 2") # raises AccessDenied
+```
+
+The historical read checks the exact assertions and selected citations under today's permissions. Live review also needs the selected citation's supplying assertion in the current question. Losing provenance for **any** considered assertion, even a retired alternative, makes that decision unavailable. Update the [queue access key](QUEUE.md) and review revision when host eligibility changes outside the question writer.
+
+A stale submission requires a fresh review. Retrying an already committed request with the same token raises `StaleReview`. If a fresh review still cannot verify the stored decision, the writer refuses even a new `:accept` or `:revoke`. Keep the attempted correction, actor, original time, inputs and citations in a protected reconciliation record. Do not clear pointers, revive a retired report or backdate a replacement. Pointer repair only replays the same decisions.
+
 ## Install the PostgreSQL adapter
 
 Use the [assertion](ASSERTIONS.md), [question](QUESTIONS.md), [reference](REFERENCES.md) and [citation](CITATIONS.md) stores on the graph connection. Declare the agent label and citation schema before adding the decision projection. In the host migration, provide table names for all dependencies.
