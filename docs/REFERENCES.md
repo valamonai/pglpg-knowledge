@@ -1,6 +1,6 @@
 # Versioned material and reusable references
 
-A reference identifies a whole source or a selection within one version. A museum catalogue can have several passages, and reviewers can return to the same passage by ID. A reference alone makes no assertion about a claim. Stance and the reviewer's attribution belong to a separate citation.
+A reference identifies a whole source or a selection within one version. A museum catalogue can have several passages, and reviewers can return to the same passage by ID. A reference alone makes no assertion about a claim. Stance and the reviewer's attribution belong to a separate [citation](CITATIONS.md).
 
 Run `bundle exec ruby examples/references.rb` with `PGLPG_KNOWLEDGE_DATABASE_URL` pointing to an empty disposable PostgreSQL database. The [library example](../examples/references.rb) rolls its fixtures back.
 

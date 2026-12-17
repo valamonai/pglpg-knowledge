@@ -22,15 +22,17 @@ module Pglpg
         @store.transaction(@context) { visible(ids) }
       end
 
-      def find(id)
-        raise ArgumentError, "expected a ReferenceId" unless id.is_a?(ReferenceId)
+      def find(id) = find_many([id])[id]
+
+      def find_many(ids)
+        raise ArgumentError, "expected ReferenceIds" unless ids.all? { |id| id.is_a?(ReferenceId) }
 
         @store.transaction(@context) do
-          next if allowed([id]).empty?
+          permitted = allowed(ids.uniq)
+          next {} if permitted.empty?
 
-          version = @store.version_id(id, **@partition)
-          material = visible([version])[version] if version
-          @store.read(@context, material, [id], **@partition).first if material
+          materials = visible(@store.version_ids(permitted, **@partition))
+          @store.read(@context, materials, permitted, **@partition).to_h { |item| [item.id, item] }
         end
       end
 
@@ -42,7 +44,7 @@ module Pglpg
           next [] unless material
 
           ids = allowed(@store.ids(material, **@partition))
-          @store.read(@context, material, ids, **@partition)
+          @store.read(@context, { material.id => material }, ids, **@partition)
         end
       end
 

@@ -55,6 +55,8 @@ Each visible question exposes its typed `id`, `subject`, `property`, `state`, `c
 
 `conflicts` contains pairs of visible claim refs that disagree under the [property policy](POLICIES.md). Compatible bounds and coexisting participants can share a question. A question without a visible snapshot is pending. A reviewed question reopens if a previously unconsidered value conflicts with a standing answer, or a fresh disagreement arises after a review with no standing answer. Matching reports add provenance. Previously considered alternatives remain visible. Reopening leaves `effective_acceptance` in place.
 
+With [PostgresCitations](CITATIONS.md) enabled, visible attributed references determine evidence counts. The provenance callback continues to control eligibility, report IDs and source IDs.
+
 The adapter reads questions in UUID order and checks eligibility before filtering by pending state, counting and paginating. Empty questions are invisible. Use the exact lowercase UUID returned by the adapter. The public result omits global lock versions and raw decision pointers. Each standalone read uses Repeatable Read. For several reads that must agree, open a host transaction at that isolation level before querying. An existing transaction controls its own isolation.
 
 This implementation reads batches of 50 questions, batches keyed edges and source grants, and checks each distinct original canonical claim in a batch through the graph. Large counts can still traverse the full eligible domain. The example tests cover correctness and repeated reports. They do not establish large-queue latency.

@@ -36,7 +36,8 @@ module Pglpg
           next false unless @host.citations
 
           target = @registry.vocabulary.identity_key(statement, domain: @domain)
-          batch(:citations, citation_ids).values.any? do |link|
+          links = @host.citations.is_a?(PostgresCitations) ? citations.links(citation_ids) : batch(:citations, citation_ids)
+          links.values.any? do |link|
             link.is_a?(CitationLink) && link.stance == :supports && link.statement_key == target
           end
         end
@@ -64,17 +65,21 @@ module Pglpg
       def reference(id) = references.find(id)
       def references_for(version_id) = references.for_version(version_id)
 
-      def questions
-        Questions.new(@scope.fetch(:context).graph.name) do |operation, filters|
-          authorize!
-          adapter = @host.questions
-          if adapter.is_a?(PostgresQuestions)
-            adapter.fetch(**@scope, operation:, filters:, domain: @domain, registry: @registry, assertions: assertions)
-          else
-            adapter.fetch(**@scope, operation:, filters:)
-          end
-        end
+      def cite(question_id:, claim:, reference_id:, supplied_by:, stance:)
+        citations.create(question_id:, claim:, reference_id:, supplied_by:, stance:, draft: false)
       end
+
+      def suggest_citation(question_id:, claim:, reference_id:, supplied_by:, stance:)
+        citations.create(question_id:, claim:, reference_id:, supplied_by:, stance:, draft: true)
+      end
+
+      def confirm_citation(id) = citations.confirm(id)
+      def citation(id) = citations.find(id)
+      def citation_suggestion(id) = citations.find(id, draft: true)
+      def citations_for(question_id:, claim:) = citations.for_claim(question_id:, claim:)
+      def citation_suggestions_for(question_id:, claim:) = citations.for_claim(question_id:, claim:, draft: true)
+
+      def questions = question_query(evidence: true)
 
       def transaction
         raise ArgumentError, "a transaction block is required" unless block_given?
@@ -98,6 +103,29 @@ module Pglpg
       end
 
       private
+
+      def question_query(evidence:)
+        Questions.new(@scope.fetch(:context).graph.name) do |operation, filters|
+          authorize!
+          adapter = @host.questions
+          if adapter.is_a?(PostgresQuestions)
+            reader = citations if evidence && operation != :count && @host.citations.is_a?(PostgresCitations)
+            adapter.fetch(**@scope, operation:, filters:, domain: @domain, registry: @registry, assertions: assertions,
+                          citations: reader)
+          else
+            adapter.fetch(**@scope, operation:, filters:)
+          end
+        end
+      end
+
+      def citations
+        raise ConfigurationError, "configure a citation store" unless @host.citations.is_a?(PostgresCitations)
+
+        # Resolve eligibility without recursively loading evidence counts.
+        Citations.new(self, @host, @domain, @scope, assertions, references) do |id|
+          question_query(evidence: false).find(id)
+        end
+      end
 
       def references
         authorize!

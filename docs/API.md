@@ -24,6 +24,10 @@ With an assertion store configured, `session.record` returns an immutable assert
 
 With [reference storage](REFERENCES.md) configured, `session.materials(ids)` resolves authorized `MaterialVersion` snapshots. Pass one to `session.locate(material:, selector:)` to create or reuse a reference. Use `session.reference(id)` for a typed `ReferenceId` and `session.references_for(version_id)` for the visible list on one material version. Reference lookup grants no support for a claim on its own.
 
+## Claim citations
+
+The [citation adapter](CITATIONS.md) adds `session.cite(question_id:, claim:, supplied_by:, reference_id:, stance:)`, `session.citation(id)` and `session.citations_for(question_id:, claim:)`. A confirmed `CitationId` can be selected for an acceptance or publishing check. Separate opt-in suggestions require explicit reviewer confirmation.
+
 ## Logical IDs and read queries
 
 `Pglpg::Knowledge::QuestionId.new(value)` and `Pglpg::Knowledge::AssertionId.new(value)` wrap an opaque nonblank string or positive integer. The stored value and `to_s` are strings. Equal textual values compare equal only within the same ID type. The authoritative store allocates each ID once and retains it across rebuilds. The host maps IDs to physical keys. For instance, the tournament example uses an integer assertion key.

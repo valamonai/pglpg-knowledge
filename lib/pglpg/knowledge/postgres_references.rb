@@ -5,6 +5,8 @@ module Pglpg
     # One immutable binding per material version. Passages are reusable within
     # a project. Only opaque keys and graph relationships leave these tables.
     class PostgresReferences
+      include GraphPaths
+
       KEY = %i[identity_domain project_key version_id selector_digest].freeze
 
       def self.declare_on(dsl, source: :Source)
@@ -99,20 +101,20 @@ module Pglpg
         writer.insert_edge(:LOCATES, from: node, to: material.ref, attrs: attrs.fetch(:edge, {}))
       end
 
-      def version_id(id, **partition)
-        return unless /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/.match?(id.value)
-
-        @references.where(**partition, id: id.value).pick(:version_id)
+      def version_ids(ids, **partition)
+        keys = ids.map(&:value).grep(/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/)
+        @references.where(**partition, id: keys).distinct.pluck(:version_id)
       end
 
       def ids(material, **partition)
         @references.where(**partition, version_id: material.id).order(:id).ids.map { |id| ReferenceId.new(id) }
       end
 
-      def read(context, material, ids, **partition)
+      def read(context, materials, ids, **partition)
         paths = paths_by_key(context, :Reference, :reference_id, ids.map(&:value), :LOCATES)
-        paths.select! { |_, (_, target)| target == material.ref }
-        @references.where(**partition, version_id: material.id, id: paths.keys).order(:id).filter_map do |row|
+        @references.where(**partition, version_id: materials.keys, id: paths.compact.keys).order(:id).filter_map do |row|
+          material = materials.fetch(row.version_id)
+          next unless paths.fetch(row.id).last == material.ref
           next unless Digest::SHA256.hexdigest(row.selector_json) == row.selector_digest
 
           Reference.new(ReferenceId.new(row.id), paths.fetch(row.id).first, material, Selector.load(row.selector_json))
@@ -123,19 +125,6 @@ module Pglpg
 
       def matches?(pin, item)
         pin.material_node_id == item.ref.id && pin.source_node_id == item.source.id && pin.fingerprint == item.fingerprint
-      end
-
-      def paths_by_key(context, type, key, ids, edge)
-        paths = {}
-        # A result limit must never turn ambiguous endpoints into a single match.
-        ids.each_slice([500, Pglpg.configuration.max_rows].min) do |batch|
-          rows = context.match.node(:item, type, **{ key => batch }).out(edge, :target).return(:item, :target).to_a
-          rows.each do |row|
-            id = row.fetch(:item)[key]
-            paths[id] = paths.key?(id) ? nil : [row.fetch(:item).ref, row.fetch(:target).ref]
-          end
-        end
-        paths
       end
     end
   end

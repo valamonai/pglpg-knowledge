@@ -37,6 +37,12 @@ module ReferenceExample
     CollectionExample::Vocabulary.declare_on(self)
     Pglpg::Knowledge::PostgresReferences.declare_on(self, source: :Document)
     edge :PROVIDES, from: :SourceRevision, to: :MaterialVersion
+    # The citation example shares this graph.
+    edge :ASSERTS, from: :SourceRevision, to: :CanonicalStatement do
+      property :assertion_id, :integer, required: true
+      key :assertion_id
+    end
+    Pglpg::Knowledge::PostgresCitations.declare_on(self)
   end
 
   def self.create!
@@ -67,11 +73,15 @@ module ReferenceExample
       versions[id] = Pglpg::Knowledge::MaterialVersion.new(id:, ref:, source:, **attributes)
     end
 
-    def bind(context, project: :collection)
-      references = Pglpg::Knowledge::PostgresReferences.new(pins: Pin, references: Passage) do |material:, **|
+    def reference_store
+      Pglpg::Knowledge::PostgresReferences.new(pins: Pin, references: Passage) do |material:, **|
         attrs = { level: levels.fetch(material.id) }
         { node: attrs, edge: attrs }
       end
+    end
+
+    def bind(context, project: :collection)
+      references = reference_store
       host = Pglpg::Knowledge::Host.new(actors: self, projects: self, permissions: self, sources: self,
                                         materials: self, transactions: self, audit: self, questions: self, references:)
       CollectionExample::Review.for(context, project:, host:)

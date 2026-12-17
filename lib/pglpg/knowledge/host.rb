@@ -22,7 +22,12 @@ module Pglpg
             raise ConfigurationError, "#{name} must implement #{operation}"
           end
         end
-        unless citations.nil? || citations.respond_to?(:fetch_many)
+        if citations.is_a?(PostgresCitations)
+          unless references.is_a?(PostgresReferences) && assertions.is_a?(PostgresAssertions) &&
+                 adapters[:questions].is_a?(PostgresQuestions)
+            raise ConfigurationError, "PostgresCitations requires assertion, reference and question stores"
+          end
+        elsif !citations.nil? && !citations.respond_to?(:fetch_many)
           raise ConfigurationError, "citations must implement fetch_many"
         end
         if adapters[:questions].is_a?(PostgresQuestions) && !assertions.is_a?(PostgresAssertions)

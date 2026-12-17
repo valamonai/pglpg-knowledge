@@ -17,6 +17,8 @@ module Pglpg
     private_constant :Identifier
 
     AssertionId = Data.define(:value) { include Identifier }
+    CitationId = Data.define(:value) { include Identifier }
+    SuggestionId = Data.define(:value) { include Identifier }
     ReferenceId = Data.define(:value) { include Identifier }
     QuestionId = Data.define(:value) { include Identifier }
   end

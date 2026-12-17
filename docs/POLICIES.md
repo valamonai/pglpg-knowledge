@@ -68,6 +68,6 @@ check = session.validate(input.merge(qualifiers: { year: "2024" }),
                          stage: :acceptance, accepted: [], citation_ids: [17, 21])
 ```
 
-Configure `citations:` on the [host](HOST.md). The registry's host-independent check cannot satisfy a citation requirement. A session also fails closed when its citation adapter is missing. An empty selection, invisible link, contradiction or support for a different candidate cannot satisfy the rule.
+The example uses integer IDs from a custom reader. Configure `citations:` on the [host](HOST.md) or use [PostgresCitations](CITATIONS.md) with typed citation IDs. The registry's host-independent check cannot satisfy a citation requirement. A session also fails closed when its citation adapter is missing. An empty selection, invisible link, contradiction or support for a different candidate cannot satisfy the rule.
 
-Build `accepted:` from authoritative records under the question lock. Recheck each selected citation's visibility, material version and attribution inside the same host transaction. Require a valid result before writing. Never trust a client-provided list of standing answers, raw support flags or counts. A standalone validation result is a preview. This API does not implement persistence, locks or the decision workflow.
+Build `accepted:` from authoritative records under the question lock. Recheck each selected citation's visibility, material version and attribution inside the same host transaction. Require a valid result before writing. Never trust a client-provided list of standing answers, raw support flags or counts. A standalone validation result is a preview. The validator leaves locking and decision persistence to the decision writer.
