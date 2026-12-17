@@ -1,0 +1,38 @@
+# Host integration
+
+The application depends on pglpg-knowledge. Knowledge depends on pglpg-statements and pglpg. Statements owns vocabulary and normalization. Core owns physical graph storage. No host application classes are required.
+
+## Adapter contract
+
+Build `Pglpg::Knowledge::Host.new` with the eight keyword arguments below. Each callback receives `context:` and `project:`. Derive the actor from `context.viewer`. The additional keywords are listed in the table.
+
+| Adapter | Required methods | Responsibility |
+| --- | --- | --- |
+| `permissions` | `project?`, `allowed_ids(kind:, ids:)` | Return literal true for project access and an array of permitted IDs within the supplied batch. |
+| `actors` | `fetch_many(ids:)` | Return visible actor records keyed by ID. |
+| `projects` | `fetch_many(ids:)`, `identity_domain` | Return visible projects and a stable nonblank domain string for canonical identity. |
+| `sources` | `fetch_many(ids:)` | Return authorized immutable source revisions keyed by revision ID. |
+| `materials` | `fetch_many(ids:)` | Return authorized material versions keyed by version ID. |
+| `questions` | `fetch(operation:, filters:)` | Execute viewer-specific indexed queries for `:list`, `:count` and `:find`. |
+| `transactions` | `transaction(&block)` | Yield once inside the host transaction. Propagate exceptions and roll back all writes. |
+| `audit` | `append(event:)` | Append the event and authenticated actor in that transaction. Raise on failure. |
+
+The batch kind is the adapter name. Authorize the IDs together and reapply visibility at load time. Only return requested records. The session checks membership again on execution. The host remains responsible for access changes during a query and visibility of every field it returns.
+
+Question filters may include `state: :pending` and `subject:`. List adds `page:` and `per:`. Find adds a typed `id:`. Compute membership, current status and conflicts from visible candidates in one consistent snapshot. Resolve an effective decision before testing its visibility to prevent a hidden replacement from revealing an earlier answer. Apply eligibility before ordering, counting and pagination. Include a stable ID as the final ordering key. Return an array of distinct questions, a nonnegative count, or one question or nil, respectively. Never expose hidden material in aggregates.
+
+## Ownership and transaction boundary
+
+| Record | Authoritative writer |
+| --- | --- |
+| Actors, projects, source revisions, material versions and permissions | Host application |
+| Canonical statement | Statements storage in a host-selected identity domain |
+| Assertion ID, immutable provenance, question ID and membership | Host persistence adapter using one transactional writer per record |
+| Graph links such as ASSERTS | Projection writer using the same transaction and stable authoritative IDs |
+| Audit events | Host audit adapter |
+
+The host supplies these stores. This version declares contracts and allocates no tables. A canonical node can serve as the candidate for both entity and scalar values. A source assertion records provenance. Supporting evidence requires separate attribution. Rebuilding a projection must retain logical IDs.
+
+For PostgreSQL, bind the host's stores to the same checked-out connection as the graph. Implement `transaction(context:, project:, &work)` by delegating to `context.graph.connection.transaction(&work)`. Execute the indexed question queries with bound values and batched lookups on that connection. Use the same snapshot for reads that must agree.
+
+For a Rails host, use the same adapter methods with Active Record relations scoped to the viewer. Configure the graph and models on the same connection pool and database role. Join an existing application transaction when present. Keep authorization, stale checks, normalized writes, graph projections and audit on that connection. Defer external delivery until commit. The [collection example](../examples/collection.rb) is a read-only fixture and refuses transactions.

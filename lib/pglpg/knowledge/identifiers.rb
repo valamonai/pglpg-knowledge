@@ -1,0 +1,22 @@
+# frozen_string_literal: true
+
+module Pglpg
+  module Knowledge
+    # Keep opaque logical IDs independent of node and edge representations.
+    module Identifier
+      def initialize(value:)
+        unless value.is_a?(String) && !value.strip.empty? || value.is_a?(Integer) && value.positive?
+          raise ArgumentError, "expected a nonblank string or positive integer"
+        end
+
+        super(value: -value.to_s)
+      end
+
+      def to_s = value
+    end
+    private_constant :Identifier
+
+    AssertionId = Data.define(:value) { include Identifier }
+    QuestionId = Data.define(:value) { include Identifier }
+  end
+end

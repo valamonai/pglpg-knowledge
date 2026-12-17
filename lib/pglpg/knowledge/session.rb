@@ -1,0 +1,99 @@
+# frozen_string_literal: true
+
+module Pglpg
+  module Knowledge
+    class Session
+      def initialize(registry, context, project, host)
+        raise AccessDenied unless host.is_a?(Host) && context.is_a?(Context) && context.viewer && project
+
+        @registry = registry
+        @host = host
+        @scope = { context:, project: project.is_a?(String) ? -project : project }.freeze
+        @statements = registry.vocabulary.for(context)
+        authorize!
+        domain = host.projects.identity_domain(**@scope)
+        unless domain.is_a?(String) && !domain.strip.empty?
+          raise ConfigurationError, "expected a nonblank identity domain"
+        end
+
+        @domain = -domain
+        freeze
+      end
+
+      def keys(statement)
+        authorize!
+        raise ArgumentError, "expected a statement" unless statement.is_a?(Statements::Statement)
+
+        @registry.rule(statement.property, version: statement.definition_version)
+        checked = @statements.build(**statement.to_attributes)
+        vocab = @registry.vocabulary
+        Keys.new(vocab.identity_key(checked, domain: @domain), vocab.scope_key(checked, domain: @domain))
+      end
+
+      def actors(ids) = batch(:actors, ids)
+      def projects(ids) = batch(:projects, ids)
+      def sources(ids) = batch(:sources, ids)
+      def materials(ids) = batch(:materials, ids)
+
+      def questions
+        Questions.new(@scope.fetch(:context).graph.name) do |operation, filters|
+          authorize!
+          @host.questions.fetch(**@scope, operation:, filters:)
+        end
+      end
+
+      def transaction
+        raise ArgumentError, "a transaction block is required" unless block_given?
+
+        authorize!
+        @host.transactions.transaction(**@scope) do
+          authorize!
+          open = true
+          append = lambda do |event|
+            raise AdapterError, "transaction has ended" unless open
+
+            authorize!
+            @host.audit.append(**@scope, event:)
+          end
+          begin
+            yield append
+          ensure
+            open = false
+          end
+        end
+      end
+
+      private
+
+      # Never cache a membership decision in a long-lived query or session.
+      def authorize!
+        raise AccessDenied unless @host.permissions.project?(**@scope) == true
+      end
+
+      def batch(kind, ids)
+        authorize!
+        raise ArgumentError, "expected an array of IDs" unless ids.is_a?(Array)
+
+        requested = ids.map do |id|
+          case id
+          when String then -id
+          when Integer, Symbol, AssertionId, QuestionId then id
+          else raise ArgumentError, "expected stable IDs"
+          end
+        end.uniq.freeze
+        return {} if requested.empty?
+
+        allowed = @host.permissions.allowed_ids(**@scope, kind:, ids: requested)
+        raise AccessDenied unless allowed.is_a?(Array) && (allowed - requested).empty?
+
+        permitted = (requested & allowed).freeze
+        return {} if permitted.empty?
+
+        records = @host.public_send(kind).fetch_many(**@scope, ids: permitted)
+        raise AdapterError, "expected a hash keyed by ID" unless records.is_a?(Hash)
+
+        records.slice(*permitted)
+      end
+    end
+  end
+end

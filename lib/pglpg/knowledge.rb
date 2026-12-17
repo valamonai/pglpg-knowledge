@@ -1,0 +1,22 @@
+# frozen_string_literal: true
+
+require "pglpg/statements"
+require_relative "knowledge/version"
+
+module Pglpg
+  module Knowledge
+    class ConfigurationError < ArgumentError; end
+    class AccessDenied < StandardError; end
+    class AdapterError < StandardError; end
+
+    def self.define(vocabulary:, &block)
+      Registry.new(vocabulary:, &block)
+    end
+  end
+end
+
+require_relative "knowledge/identifiers"
+require_relative "knowledge/host"
+require_relative "knowledge/registry"
+require_relative "knowledge/session"
+require_relative "knowledge/questions"
