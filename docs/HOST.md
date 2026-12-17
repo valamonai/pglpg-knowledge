@@ -4,7 +4,7 @@ The application depends on pglpg-knowledge. Knowledge depends on pglpg-statement
 
 ## Adapter contract
 
-Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and optional citation and assertion adapters. Each callback receives `context:` and `project:`. Derive the actor from `context.viewer`. The additional keywords are listed in the table.
+Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and optional citation, assertion and reference adapters. Each callback receives `context:` and `project:`. Derive the actor from `context.viewer`. The additional keywords are listed in the table.
 
 | Adapter | Required methods | Responsibility |
 | --- | --- | --- |
@@ -19,6 +19,8 @@ Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and op
 | `citations` (optional) | `fetch_many(ids:)` | Resolve visible, current citation IDs to `Pglpg::Knowledge::CitationLink` values. |
 
 An optional `assertions:` store enables [recording and projection](ASSERTIONS.md). Provide `actors.current_id`, an explicit `permissions.record?` grant, and batch permissions for source revisions and logical assertion IDs. The assertion table belongs to the host. The default projection uses a single keyed edge.
+
+Configure `references:` with [PostgresReferences](REFERENCES.md) for protected passages. Return immutable material snapshots from the material directory, grant version and reference IDs separately, and require `permissions.locate?` for creation and reuse.
 
 A [citation requirement](POLICIES.md#citation-checks) uses `permissions.allowed_ids` with `kind: :citations`. Resolve each allowed ID through its authorized, immutable evidence path. Omit stale, missing or inaccessible references and material versions. Return a hash such as `{ 17 => Pglpg::Knowledge::CitationLink.new(key, :supports) }`, using the complete domain-scoped statement identity key from the stored target. Only `:supports` can qualify. Keep `:contradicts` as a separate stance. Never construct the target from the candidate being validated.
 
@@ -35,6 +37,7 @@ Question filters may include `state: :pending` and `subject:`. List adds `page:`
 | Actors, projects, source revisions, material versions and permissions | Host application |
 | Canonical statement | Statements storage in a host-selected identity domain |
 | Assertion ID, immutable provenance, question ID and membership | Host persistence adapter using one transactional writer per record |
+| Immutable material binding and reference ID | Host reference store on the graph connection |
 | Graph links such as ASSERTS | Projection writer using the same transaction and stable authoritative IDs |
 | Audit events | Host audit adapter |
 

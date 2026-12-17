@@ -53,7 +53,16 @@ module Pglpg
       def actors(ids) = batch(:actors, ids)
       def projects(ids) = batch(:projects, ids)
       def sources(ids) = batch(:sources, ids)
-      def materials(ids) = batch(:materials, ids)
+
+      def materials(ids)
+        return batch(:materials, ids) unless @host.references
+
+        references.materials(ids)
+      end
+
+      def locate(material:, selector:) = references.locate(material:, selector:)
+      def reference(id) = references.find(id)
+      def references_for(version_id) = references.for_version(version_id)
 
       def questions
         Questions.new(@scope.fetch(:context).graph.name) do |operation, filters|
@@ -89,6 +98,13 @@ module Pglpg
       end
 
       private
+
+      def references
+        authorize!
+        raise AccessDenied unless @host.projects.identity_domain(**@scope) == @domain
+
+        References.new(self, @host, @domain, @scope) { |ids| batch(:materials, ids) }
+      end
 
       def assertions
         authorize!

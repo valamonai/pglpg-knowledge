@@ -4,8 +4,9 @@ module Pglpg
   module Knowledge
     # Adapters belong to the application. All callbacks receive a viewer-bound
     # context and a project, including lookups made inside a transaction.
-    Host = Data.define(:actors, :projects, :sources, :materials, :permissions, :transactions, :audit, :questions, :citations, :assertions) do
-      def initialize(permissions: nil, citations: nil, assertions: nil, **adapters)
+    Host = Data.define(:actors, :projects, :sources, :materials, :permissions, :transactions, :audit, :questions,
+                       :citations, :assertions, :references) do
+      def initialize(permissions: nil, citations: nil, assertions: nil, references: nil, **adapters)
         unless permissions.respond_to?(:project?) && permissions.respond_to?(:allowed_ids)
           raise AccessDenied, "a permission adapter is required"
         end
@@ -33,7 +34,10 @@ module Pglpg
           end
           raise ConfigurationError, "actors must implement current_id" unless adapters[:actors].respond_to?(:current_id)
         end
-        super(permissions:, citations:, assertions:, **adapters)
+        if references && !references.is_a?(PostgresReferences)
+          raise ConfigurationError, "expected a PostgreSQL reference store"
+        end
+        super(permissions:, citations:, assertions:, references:, **adapters)
       end
     end
   end

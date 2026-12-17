@@ -35,6 +35,7 @@ jobs:
           bundle exec rspec --order random
           bundle exec ruby examples/recording.rb
           bundle exec ruby examples/questions.rb
+          bundle exec ruby examples/references.rb
       - name: Compare projection and provenance on a small fixture
         env:
           PGPASSWORD: postgres

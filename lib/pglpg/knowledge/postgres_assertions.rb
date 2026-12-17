@@ -51,18 +51,7 @@ module Pglpg
             t.foreign_key nodes_table, column: :source_id
             t.foreign_key nodes_table, column: :claim_id
           end
-          function = connection.quote_table_name("#{name}_immutable")
-          connection.execute(<<~SQL)
-            CREATE FUNCTION #{function}() RETURNS trigger LANGUAGE plpgsql AS $body$
-            BEGIN
-              RAISE EXCEPTION 'assertions are immutable';
-            END
-            $body$
-          SQL
-          connection.execute(<<~SQL)
-            CREATE TRIGGER preserve_assertions BEFORE UPDATE OR DELETE ON #{connection.quote_table_name(name)}
-              FOR EACH ROW EXECUTE FUNCTION #{function}()
-          SQL
+          ImmutableTable.protect!(connection, name)
         end
       end
 
