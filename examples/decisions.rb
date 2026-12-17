@@ -19,13 +19,13 @@ module DecisionExample
     self.table_name = "library_selections"
   end
 
-  def self.create!
-    CitationExample.create!
+  def self.create!(graph: Graph)
+    CitationExample.create!(graph:)
     Knowledge::PostgresResolutions.create_tables!(
       Database.lease_connection, resolutions: Resolution.table_name, considered: Considered.table_name,
       selections: Selection.table_name, questions: CitationExample::Question.table_name,
       assertions: CitationExample::Assertion.table_name, citations: CitationExample::Attribution.table_name,
-      nodes_table: Graph.nodes_table
+      nodes_table: graph.nodes_table
     )
   end
 

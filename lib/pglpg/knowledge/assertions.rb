@@ -3,7 +3,10 @@
 module Pglpg
   module Knowledge
     Assertion = Data.define(:assertion_id, :source_revision, :source, :claim, :statement,
-                            :fields, :mapping, :actor_id, :activity, :extractor, :created_at)
+                            :fields, :mapping, :actor_id, :activity, :extractor, :created_at,
+                            :event_at, :observed_through) do
+      alias recorded_at created_at
+    end
 
     class InvalidStatement < ArgumentError
       attr_reader :validation
@@ -28,7 +31,8 @@ module Pglpg
         @partition = { identity_domain: domain, project_key: token(scope.fetch(:project)) }.freeze
       end
 
-      def record(statement:, source_revision:, fields:, mapping:, activity:, extractor:)
+      def record(statement:, source_revision:, fields:, mapping:, activity:, extractor:, event_at:, observed_through:)
+        times = { event_at: instant(event_at), observed_through: instant(observed_through) }.freeze
         raise ArgumentError, "supply at least one source field" unless fields.is_a?(Array) && !fields.empty?
 
         fields = fields.map { |field| token(field) }.freeze
@@ -42,19 +46,20 @@ module Pglpg
           raise InvalidStatement, validation unless validation.valid?
 
           candidate = validation.statement
-          allow_write!(source, candidate, mapping, fields, activity, extractor)
+          allow_write!(source, candidate, mapping, fields, activity, extractor, **times.compact)
           actor = token(@host.actors.current_id(**@scope))
           storage, attrs = projection(source)
           claim = storage.find_or_create(candidate)
           row, created = @store.append(
             @partition.merge(source_revision: revision, source_id: source.ref.id, claim_id: claim.id,
                              statement_json: Statements::Codec.dump(candidate), mapping:, actor_id: actor,
-                             activity:, extractor:, fields:)
+                             activity:, extractor:, fields:, **times)
           )
           # A retry may run under a new actor/activity. The original stays
           # authoritative. Changed inputs require a new revision or mapping.
           unless row.source_id == source.ref.id && row.claim_id == claim.id &&
-                 row.fields == fields && row.extractor == extractor
+                 row.fields == fields && row.extractor == extractor &&
+                 row.event_at == times[:event_at] && row.observed_through == times[:observed_through]
             raise AccessDenied
           end
 
@@ -86,13 +91,15 @@ module Pglpg
 
       # History checks the original source and the claim considered at that
       # time. A later redirect must not rewrite the reviewer's inputs.
-      def visible_snapshot?(considered)
+      def snapshot_pairs(considered)
         verified = {}
         each_verified(considered.keys, historical: considered) do |assertion, record|
-          verified[assertion.assertion_id] = record.ref
+          verified[assertion.assertion_id] = [assertion, record] if considered[assertion.assertion_id] == record.ref
         end
-        verified == considered
+        verified if verified.size == considered.size
       end
+
+      def visible_snapshot?(considered) = !snapshot_pairs(considered).nil?
 
       def each_current(ids, &block)
         each_verified(ids, historical: nil, &block)
@@ -124,7 +131,8 @@ module Pglpg
           source = source!(assertion.source_revision)
           raise AccessDenied unless source.ref == assertion.source
 
-          allow_write!(source, assertion.statement, assertion.mapping, assertion.fields, assertion.activity, assertion.extractor)
+          allow_write!(source, assertion.statement, assertion.mapping, assertion.fields, assertion.activity, assertion.extractor,
+                       **assertion.to_h.slice(:event_at, :observed_through).compact)
           storage, attrs = projection(source)
           unless @store.projection.endpoints(@context, id)
             @store.projection.insert(@context, assertion, attrs:)
@@ -208,11 +216,18 @@ module Pglpg
         source
       end
 
-      def allow_write!(source, statement, mapping, fields, activity, extractor)
+      def instant(value)
+        return if value.nil?
+        raise ArgumentError, "expected a Time" unless value.is_a?(Time)
+
+        value.getutc.floor(6).freeze
+      end
+
+      def allow_write!(source, statement, mapping, fields, activity, extractor, **times)
         permission = @host.permissions
         raise AccessDenied unless permission.respond_to?(:record?)
 
-        granted = permission.record?(**@scope, source:, statement:, mapping:, fields:, activity:, extractor:)
+        granted = permission.record?(**@scope, source:, statement:, mapping:, fields:, activity:, extractor:, **times)
         raise AccessDenied unless granted == true
       end
 
@@ -235,7 +250,8 @@ module Pglpg
           source: @graph.ref(:node, row.source_id), claim: @graph.ref(:node, row.claim_id),
           statement: Statements::Codec.load(row.statement_json, vocabulary: @vocabulary),
           fields: row.fields.map { |field| -field }.freeze, mapping: -row.mapping, actor_id: -row.actor_id,
-          activity: -row.activity, extractor: -row.extractor, created_at: row.created_at.dup.freeze
+          activity: -row.activity, extractor: -row.extractor, created_at: row.created_at.dup.freeze,
+          event_at: row.event_at&.dup&.freeze, observed_through: row.observed_through&.dup&.freeze
         )
       rescue Statements::ValidationError
         raise AccessDenied, "assertion unavailable", cause: nil

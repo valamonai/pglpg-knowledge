@@ -47,7 +47,9 @@ assertion = session.record(
   fields: ["teams[1].count", "teams[1].name", "period"],
   mapping: "team-count/v1/teams[1]",
   activity: "import-16",
-  extractor: "scorecard/v3"
+  extractor: "scorecard/v3",
+  event_at: Time.utc(2026, 2, 1, 14),
+  observed_through: Time.utc(2026, 2, 1, 14, 45)
 )
 
 id = assertion.assertion_id
@@ -58,12 +60,14 @@ session.reproject(id)     # authorized restoration of the original link
 
 The result is a frozen `Pglpg::Knowledge::Assertion`. It carries the logical assertion ID, source revision, original source and canonical claim references, typed statement snapshot, ordered fields (including repetitions), mapping, actor ID, extraction activity, extractor version and creation time. Persist the logical ID in a decision snapshot. Physical edge IDs can change during reconstruction.
 
+Pass optional `event_at:` and `observed_through:` values as Ruby `Time` objects. The assertion preserves unknown times as nil and exposes its database creation time as `recorded_at`. A changed time, including changing nil to a known value, requires a new revision or mapping. Existing hosts must [add both time columns](VIEWS.md#upgrade-an-existing-host).
+
 The retry key is the identity domain, project key, source revision and mapping. Use a stable mapping with a version and output slot when one property occurs many times. Supply nonblank string, integer or symbol identifiers. They share their string representation. The source directory must accept string revision keys. Use a new revision or mapping for a changed source, different value, reordered field list or changed extractor. Identical retries retain the original actor and activity and create no extra audit event.
 
 ## Permissions and atomicity
 
 - Resolve `actors.current_id(context:, project:)` from the authenticated actor. The source batch adapter returns objects exposing a visible node `ref`. Never accept a raw source node from the caller as authorization.
-- The host grants `permissions.record?(context:, project:, source:, statement:, mapping:, fields:, activity:, extractor:)` explicitly. This applies to ingestion and reconstruction. Require the trusted graph writer and authorize every affected label and edge.
+- The host grants `permissions.record?(context:, project:, source:, statement:, mapping:, fields:, activity:, extractor:)` explicitly. Both ingestion and reconstruction also pass each supplied time as a keyword to this callback. Require the trusted graph writer and authorize every affected label and edge.
 - Grant `allowed_ids` for `:sources` (revision strings) and `:assertions` (typed IDs). The graph must also expose the original source, assertion edge, canonical node and complete statement, including restricted qualifiers. Missing and inaccessible records both return nil to a permitted project reader.
 - The host transaction must share the checked-out connection with the graph, assertion model and audit writer. The store uses a savepoint so a rejected write cannot leave a partial claim when a caller rescues inside an outer transaction. Use Read Committed for the concurrent insert-or-reuse path. At stricter isolation levels, retry serialization failures at the transaction boundary.
 - An invalid proposition raises `InvalidStatement` with its ingestion `validation`. Invalid metadata raises `ArgumentError`. Rejected graph writes, hidden sources and incompatible retries raise `AccessDenied`. Audit failures propagate. The audit payload contains `action` and `assertion_id`.

@@ -20,6 +20,8 @@ Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and op
 
 Configure `resolutions:` with [PostgresResolutions](DECISIONS.md) to record decisions. Supply a shared signing key, a review revision callback, actor graph refs, resolution visibility and a `permissions.resolve?` grant. Keep pointer repair behind the separate `permissions.rebuild_resolutions?` grant.
 
+The same adapters serve [knowledge views](VIEWS.md). Retain the exact source revisions, material versions, actors and graph links needed for historical reads. Add the [two observation columns](VIEWS.md#upgrade-an-existing-host) when upgrading an existing assertion store.
+
 Use `provenance:` with [SourceProvenance](PROVENANCE.md) for upstream and reverse dependency queries. Add the graph edges, grant `:dependencies` by edge ref, and optionally supply visible source profiles and independent assessments.
 
 An optional `assertions:` store enables [recording and projection](ASSERTIONS.md). Provide `actors.current_id`, an explicit `permissions.record?` grant, and batch permissions for source revisions and logical assertion IDs. The assertion table belongs to the host. The default projection uses a single keyed edge.

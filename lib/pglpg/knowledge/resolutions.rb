@@ -29,12 +29,12 @@ module Pglpg
 
           # Recheck after policy callbacks, before appending any durable state.
           check_snapshot!(row.reload, token)
-          saved = @store.append(**args, action: action.to_s, actor_id: author, actor_node_id: actor.ref.id,
-                                project_key: @project.to_s, reason:)
-          @store.project(saved.id, **@scope, **args, actor:)
-          result = visible(question_id, [saved.id])[saved.id] or raise AccessDenied
-          effective = @store.next_acceptance(row.effective_acceptance_id, action, saved.id)
-          row.update!(latest_resolution_id: saved.id, effective_acceptance_id: effective)
+          id = @store.append(**args, action: action.to_s, actor_id: author, actor_node_id: actor.ref.id,
+                             project_key: @project.to_s, reason:)
+          @store.project(id, **@scope, **args, actor:)
+          result = visible(question_id, [id])[id] or raise AccessDenied
+          effective = @store.next_acceptance(row.effective_acceptance_id, action, id)
+          row.update!(latest_resolution_id: id, effective_acceptance_id: effective)
           audit.call({ action: :resolution_recorded, resolution_id: result.id, question_id: }.freeze)
           result
         end

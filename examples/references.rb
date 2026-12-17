@@ -26,18 +26,11 @@ module ReferenceExample
     def self.authorize?(request) = request.viewer.writer && request.attrs.fetch(:level, 1) <= request.viewer.level
   end
 
-  Graph = Pglpg::Graph.define(:library, connection_class: Database, visibility: Policy, write_policy: Policy,
-                              trusted_writer_allowed: ->(context) { context.viewer.writer }) do
-    column :level, :integer, null: false, default: 1
-    node :Artwork
-    node :Gallery
-    node :Person
+  EvidenceSchema = proc do
     node :Document
     node :SourceRevision
-    CollectionExample::Vocabulary.declare_on(self)
     Pglpg::Knowledge::PostgresReferences.declare_on(self, source: :Document)
     edge :PROVIDES, from: :SourceRevision, to: :MaterialVersion
-    # The citation example shares this graph.
     edge :ASSERTS, from: :SourceRevision, to: :CanonicalStatement do
       property :assertion_id, :integer, required: true
       key :assertion_id
@@ -48,11 +41,21 @@ module ReferenceExample
     Pglpg::Knowledge::SourceProvenance.declare_on(self)
   end
 
-  def self.create!
+  Graph = Pglpg::Graph.define(:library, connection_class: Database, visibility: Policy, write_policy: Policy,
+                              trusted_writer_allowed: ->(context) { context.viewer.writer }) do
+    column :level, :integer, null: false, default: 1
+    node :Artwork
+    node :Gallery
+    node :Person
+    CollectionExample::Vocabulary.declare_on(self)
+    instance_exec(&EvidenceSchema)
+  end
+
+  def self.create!(graph: Graph)
     db = Database.lease_connection
-    Graph.storage.create!
+    graph.storage.create!
     Pglpg::Knowledge::PostgresReferences.create_tables!(
-      db, pins: Pin.table_name, references: Passage.table_name, nodes_table: Graph.nodes_table
+      db, pins: Pin.table_name, references: Passage.table_name, nodes_table: graph.nodes_table
     )
     db.create_table(Event.table_name) do |t|
       t.string :actor_id, :action, :reference_id, null: false

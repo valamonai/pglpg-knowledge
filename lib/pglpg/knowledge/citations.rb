@@ -57,6 +57,16 @@ module Pglpg
         end
       end
 
+      def for_inputs(questions, sources, ids: nil)
+        return [] if questions.empty? || ids == []
+
+        @store.transaction(@context) do
+          filters = @partition.merge(question_id: questions.keys, draft: false)
+          rows = authorized_rows(filters, ids, false)
+          rows.empty? ? [] : resolve(rows, questions, false, sources:).map(&:first).freeze
+        end
+      end
+
       def for_history(ids)
         read(ids:).map(&:first)
       end

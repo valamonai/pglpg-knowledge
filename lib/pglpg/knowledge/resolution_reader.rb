@@ -4,6 +4,7 @@ module Pglpg
   module Knowledge
     Resolution = Data.define(:id, :ref, :question_id, :action, :claims, :considered, :citation_ids,
                              :actor_id, :reason, :created_at) do
+      alias decided_at created_at
       def assertion_ids = considered.keys.freeze
       def inspect = "#<Resolution #{action}>"
       alias to_s inspect
@@ -153,22 +154,29 @@ module Pglpg
         grants = @host.permissions.allowed_ids(**@scope, kind: :resolutions, ids: requested)
         raise AccessDenied unless grants.is_a?(Array) && (grants - requested).empty?
 
-        (requested & grants).each_with_object({}) do |id, records|
-          row = @store.find(id.value, question_id, @project)
-          next unless row
+        records = {}
+        (requested & grants).each_slice(50) do |batch|
+          events = @store.events(@context, question_id, @project, batch)
+          actors = @session.actors(events.values.map { |event| event.row.actor_id })
+          batch.each do |id|
+            event = events[id.value]
+            next unless event && !event.inputs.empty?
 
-          record = materialize(question_id, row, **verified)
-          records[id.value] = record if record
+            row = event.row
+            actor = actors[row.actor_id]
+            next unless actor.respond_to?(:ref) && actor.ref == @context.graph.ref(:node, row.actor_node_id)
+
+            record = block_given? ? yield(event) : materialize(question_id, event, **verified)
+            records[id.value] = record if record
+          end
         end
+        records
       end
 
-      def materialize(question_id, row, current: {}, evidence: {})
-        actor = @session.actors([row.actor_id])[row.actor_id]
-        return unless actor.respond_to?(:ref) && actor.ref == @context.graph.ref(:node, row.actor_node_id)
-
-        inputs = @store.inputs(row.id)
-        return if inputs.empty?
-
+      def materialize(question_id, event, current: {}, evidence: {})
+        row = event.row
+        inputs = event.inputs
+        ids = event.ids
         considered = {}
         claims = []
         inputs.each do |assertion_id, claim_id, accepted|
@@ -181,13 +189,12 @@ module Pglpg
         return unless historical.empty? || @assertions.visible_snapshot?(historical)
 
         claims = claims.uniq.freeze
-        ids = @store.selections(row.id)
         citations = ids.filter_map { |id| evidence[id] }
         missing = ids.reject { |id| evidence.key?(id) }
         citations.concat(@citations.for_history(missing)) unless missing.empty?
         return unless citations.size == ids.size && citations.all? { |citation| citation.question_id == question_id }
 
-        ref = @store.projection(@context, row, actor, claims, citations)
+        ref = event.projection(claims, citations)
         return unless ref
 
         Resolution.new(ResolutionId.new(row.id), ref, question_id, row.action.to_sym, claims,

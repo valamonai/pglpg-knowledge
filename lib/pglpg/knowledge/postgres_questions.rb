@@ -88,12 +88,38 @@ module Pglpg
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
 
         rows = @questions.where(id: ids, identity_domain: domain).to_a
+        review_rows(rows, context:, project:, domain:, registry:, assertions:)
+      end
+
+      def review_rows(rows, context:, project:, domain:, registry:, assertions:)
         review = QuestionReview.new(registry, domain, @provenance, nil, context:, project:)
         sources = {}
         items = eligible(rows, assertions, review, context:, project:) do |assertion|
           sources[assertion.assertion_id] = assertion
         end
         ReviewBatch.new(items.index_by { |item| item.id.value }, rows.index_by(&:id), sources)
+      end
+
+      # A retired report can leave a stable question with no current members.
+      # History starts from the identity index and verifies pinned inputs.
+      def view_rows(context:, domain:, subject:, property:, question_id:, &block)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+
+        rows = @questions.where(identity_domain: domain)
+        if question_id
+          return unless /\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/.match?(question_id.value)
+
+          rows = rows.where(id: question_id.value)
+        else
+          rows = rows.where(subject_id: subject.id, property_id: property.to_s)
+        end
+        rows.find_in_batches(batch_size: 50, &block)
+      end
+
+      def recorded_question(row, pairs, context:, project:, domain:, registry:)
+        review = QuestionReview.new(registry, domain, @provenance, nil, context:, project:)
+        question = review.build([row], { row.id => pairs.values }).first
+        question if question && question.candidates.sum { |candidate| candidate.assertion_ids.size } == pairs.size
       end
 
       def review_row(id, context:, domain:, lock: false)
