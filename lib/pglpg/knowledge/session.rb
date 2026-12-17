@@ -107,6 +107,20 @@ module Pglpg
         resolutions.resolve(question_id:, token:, action:, claims:, citation_ids:, reason:)
       end
 
+      def review_after_retirement(question_id)
+        return unless @host.resolutions
+
+        resolutions(RetirementResolutions).open(question_id)
+      rescue AccessDenied, InvalidRef
+        nil
+      end
+
+      def resolve_after_retirement(question_id:, token:, action:, claims:, citation_ids:, reason:)
+        raise AccessDenied, "decision unavailable" unless @host.resolutions
+
+        resolutions(RetirementResolutions).submit(question_id:, token:, action:, claims:, citation_ids:, reason:)
+      end
+
       def transaction
         raise ArgumentError, "a transaction block is required" unless block_given?
 
@@ -156,10 +170,10 @@ module Pglpg
         end
       end
 
-      def resolutions
+      def resolutions(reader = Resolutions)
         raise ConfigurationError, "configure a resolution store" unless @host.resolutions
 
-        Resolutions.new(self, @host, @domain, @scope, assertions, citations, @registry) do |id|
+        reader.new(self, @host, @domain, @scope, assertions, citations, @registry) do |id|
           question_query(evidence: false).find(id)
         end
       end

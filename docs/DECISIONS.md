@@ -76,6 +76,8 @@ The historical read checks the exact assertions and selected citations under tod
 
 A stale submission requires a fresh review. Retrying an already committed request with the same token raises `StaleReview`. If a fresh review still cannot verify the stored decision, the writer refuses even a new `:accept` or `:revoke`. Keep the attempted correction, actor, original time, inputs and citations in a protected reconciliation record. Do not clear pointers, revive a retired report or backdate a replacement. Pointer repair only replays the same decisions.
 
+A host with explicit authority, verified retirement and protected transactional audit storage may opt in to [a separate correction review](RETIREMENT.md). It records a new decision today. The ordinary writer still refuses the example above.
+
 ## Install the PostgreSQL adapter
 
 Use the [assertion](ASSERTIONS.md), [question](QUESTIONS.md), [reference](REFERENCES.md) and [citation](CITATIONS.md) stores on the graph connection. Declare the agent label and citation schema before adding the decision projection. In the host migration, provide table names for all dependencies.

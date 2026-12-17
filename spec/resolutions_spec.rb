@@ -2,6 +2,7 @@
 
 require_relative "spec_helper"
 require_relative "../examples/decisions"
+require_relative "support/retirement_host"
 
 RSpec.describe Pglpg::Knowledge::PostgresResolutions do
   before(:context) do
@@ -374,19 +375,15 @@ RSpec.describe Pglpg::Knowledge::PostgresResolutions do
     expect(session.resolutions_for(id)).to eq([accepted])
   end
 
-  it "serializes two reviewers and rejects the stale decision", :concurrent do
-    support
-    reviewers = [session, bind(viewer("other"))]
-    snapshots = reviewers.map { |reviewer| reviewer.review(id) }
-    args = { question_id: id, action: :accept, claims: [first.claim], citation_ids: [support.id] }
+  def race(reviewers, forms)
     ready = Queue.new
     release = Queue.new
-    workers = reviewers.zip(snapshots).map do |reviewer, snapshot|
+    workers = reviewers.zip(forms).map do |reviewer, form|
       Thread.new do
         db.connection_pool.with_connection do |connection|
           ready << connection.object_id
           release.pop(timeout: 8)
-          reviewer.resolve(**args, token: snapshot.token)
+          yield reviewer, form
         end
       rescue Pglpg::Knowledge::StaleReview
         :stale
@@ -396,12 +393,49 @@ RSpec.describe Pglpg::Knowledge::PostgresResolutions do
     release.close
     results = workers.map(&:value)
     expect(connections.compact.uniq.size).to eq(2)
-    expect(results.count(:stale)).to eq(1)
-    expect(results.grep(knowledge::Resolution).size).to eq(1)
-    expect(totals.first(6)).to eq([1, 1, 1, 1, 1, 1])
+    results
   ensure
     release&.close
     workers&.each(&:join)
+  end
+
+  it "serializes two corrections against the same retired acceptance", :concurrent do
+    library.extend(RetirementHost)
+    original = accept
+    revised = library.register(context, id: "new-book", source: context.insert_node(:Document),
+                               kind: :file, blob_id: "new-scan")
+    update = report("new", material: revised)
+    page = session.locate(material: revised, selector: knowledge::Selector.page(2))
+    citation = session.cite(question_id: id, claim: update.claim, reference_id: page.id,
+                            supplied_by: update.assertion_id, stance: :supports)
+    library.retired << first.source_revision
+    session.reproject(first.assertion_id)
+
+    reviewers = [session, bind(viewer("second"))]
+    forms = reviewers.map { |reviewer| reviewer.review_after_retirement(id) }
+    args = { question_id: id, action: :replace, claims: [update.claim], citation_ids: [citation.id],
+             reason: "Verified updated catalogue" }
+    results = race(reviewers, forms) do |reviewer, form|
+      reviewer.resolve_after_retirement(**args, token: form.token)
+    end
+    expect(results.count(:stale)).to eq(1)
+    winner = results.grep(knowledge::Resolution).fetch(0)
+    expect(pointers).to eq([winner.id.value, winner.id.value])
+    expect(events.where(action: "retirement").count).to eq(1)
+    expect(session.views(question_id: id).history.map(&:decision)).to eq([original, winner])
+  end
+
+  it "serializes two reviewers and rejects the stale decision", :concurrent do
+    support
+    reviewers = [session, bind(viewer("other"))]
+    snapshots = reviewers.map { |reviewer| reviewer.review(id) }
+    args = { question_id: id, action: :accept, claims: [first.claim], citation_ids: [support.id] }
+    results = race(reviewers, snapshots) do |reviewer, snapshot|
+      reviewer.resolve(**args, token: snapshot.token)
+    end
+    expect(results.count(:stale)).to eq(1)
+    expect(results.grep(knowledge::Resolution).size).to eq(1)
+    expect(totals.first(6)).to eq([1, 1, 1, 1, 1, 1])
   end
 
   it "rejects an older submission when ingestion acquires the question lock first", :concurrent do

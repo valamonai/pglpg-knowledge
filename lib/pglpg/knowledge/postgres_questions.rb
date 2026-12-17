@@ -122,6 +122,13 @@ module Pglpg
         question if question && question.candidates.sum { |candidate| candidate.assertion_ids.size } == pairs.size
       end
 
+      # Membership alone cannot distinguish retirement from lost visibility.
+      def revision_statuses(assertions, context:, project:)
+        assertions.to_h do |assertion|
+          [assertion.assertion_id, current?(assertion, context:, project:) ? :current : :retired]
+        end
+      end
+
       def review_row(id, context:, domain:, lock: false)
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
         raise ArgumentError, "expected a QuestionId" unless id.is_a?(QuestionId)
