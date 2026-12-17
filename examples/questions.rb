@@ -26,12 +26,12 @@ module QuestionExample
   class Host < RecordingExample::Host
     attr_reader :retired
 
-    def initialize(resolution: nil)
+    def initialize(resolution: nil, queue: nil, facets: nil)
       @retired = Set.new
       index = Pglpg::Knowledge::PostgresQuestions.new(
         questions: Question, memberships: Membership, contributions: Contribution,
         current: ->(assertion:, **) { !retired.include?(assertion.source_revision) },
-        provenance: ->(**args) { provenance(**args) }, resolution:
+        provenance: ->(**args) { provenance(**args) }, resolution:, queue:, facets:
       )
       super(questions: index)
     end

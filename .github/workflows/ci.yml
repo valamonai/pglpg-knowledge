@@ -35,11 +35,12 @@ jobs:
           bundle exec rspec --order random
           bundle exec ruby examples/recording.rb
           bundle exec ruby examples/questions.rb
+          bundle exec ruby examples/queue.rb
           bundle exec ruby examples/references.rb
           bundle exec ruby examples/citations.rb
           bundle exec ruby examples/decisions.rb
           bundle exec ruby examples/provenance.rb
-      - name: Compare projection and provenance on a small fixture
+      - name: Check projection, provenance and the indexed review queue
         env:
           PGPASSWORD: postgres
           PGLPG_KNOWLEDGE_BENCH_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/knowledge_bench
@@ -47,6 +48,7 @@ jobs:
         run: |
           createdb -h 127.0.0.1 -U postgres knowledge_bench
           bundle exec ruby bench/assertions.rb
+          MATCHES=10 SAMPLES=2 bundle exec ruby bench/queue.rb > /dev/null
       - run: bundle exec ruby examples/collection.rb
       - run: bundle exec ruby examples/tournament.rb
       - run: gem build pglpg-knowledge.gemspec --strict

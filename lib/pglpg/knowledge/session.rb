@@ -83,6 +83,14 @@ module Pglpg
 
       def questions = question_query(evidence: true)
 
+      def refresh_queue!
+        authorize!
+        raise AccessDenied unless @host.permissions.respond_to?(:refresh_queue?)
+        raise ConfigurationError, "expected PostgreSQL questions" unless @host.questions.is_a?(PostgresQuestions)
+
+        fetch_questions(:refresh, {}, evidence: true)
+      end
+
       def review(question_id) = resolutions.review(question_id)
       def resolutions_for(question_id) = resolutions.history(question_id)
       def rebuild_resolutions(question_id) = resolutions.rebuild(question_id)
@@ -116,15 +124,26 @@ module Pglpg
 
       def question_query(evidence:)
         Questions.new(@scope.fetch(:context).graph.name) do |operation, filters|
+          fetch_questions(operation, filters, evidence:)
+        end
+      end
+
+      def fetch_questions(operation, filters, evidence:)
+        authorize!
+        adapter = @host.questions
+        return adapter.fetch(**@scope, operation:, filters:) unless adapter.is_a?(PostgresQuestions)
+
+        if evidence && %i[list find].include?(operation) && @host.citations.is_a?(PostgresCitations)
+          reader = citations
+        end
+        decisions = resolutions if evidence && @host.resolutions
+        adapter.fetch(**@scope, operation:, filters:, domain: @domain, registry: @registry, assertions: assertions,
+                      citations: reader, resolutions: decisions, host_snapshot: @host.resolutions.nil?) do
+          # A count can be served without a single assertion lookup.
           authorize!
-          adapter = @host.questions
-          if adapter.is_a?(PostgresQuestions)
-            reader = citations if evidence && operation != :count && @host.citations.is_a?(PostgresCitations)
-            decisions = resolutions if evidence && @host.resolutions
-            adapter.fetch(**@scope, operation:, filters:, domain: @domain, registry: @registry, assertions: assertions,
-                          citations: reader, resolutions: decisions, host_snapshot: @host.resolutions.nil?)
-          else
-            adapter.fetch(**@scope, operation:, filters:)
+          raise AccessDenied unless @host.projects.identity_domain(**@scope) == @domain
+          if operation == :refresh && @host.permissions.refresh_queue?(**@scope) != true
+            raise AccessDenied
           end
         end
       end

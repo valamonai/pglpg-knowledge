@@ -70,13 +70,13 @@ module CitationExample
       @retired = Set.new
     end
 
-    def bind(context, project: :collection, suggestions: false, resolutions: nil, provenance: nil, actors: self, registry: Review)
+    def bind(context, project: :collection, suggestions: false, resolutions: nil, provenance: nil, queue: nil, facets: nil, actors: self, registry: Review)
       assertions = Knowledge::PostgresAssertions.new(model: Assertion) do |source:, **|
         attrs = { level: source.level }
         { claim: attrs, links: attrs, assertion: attrs }
       end
       questions = Knowledge::PostgresQuestions.new(
-        questions: Question, memberships: Membership, contributions: Contribution,
+        questions: Question, memberships: Membership, contributions: Contribution, queue:, facets:,
         current: ->(assertion:, **) { !retired.include?(assertion.source_revision) },
         provenance: lambda do |assertions:, **|
           assertions.to_h { |item| [item.assertion_id, Knowledge::Provenance.new(item.source_revision, [], [])] }
