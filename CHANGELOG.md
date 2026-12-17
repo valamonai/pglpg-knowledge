@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- Add optional `PostgresQuestions` with stable question IDs, current claim memberships and transactional replay via `session.reproject(id)`.
+- Return visible candidates, independent report, source and evidence counts, conflicts and standing answers through `session.questions`. Reopen reviewed questions on new disagreement.
+- Include a runnable [five-scorecard example](examples/questions.rb) and [host integration guide](docs/QUESTIONS.md).
 - Record immutable source assertions, canonical claims and keyed graph links in one transaction through an optional PostgreSQL store.
 - Look up assertion snapshots by stable ID, resolve authorized redirects and restore missing projections. Add a comparison with assertion nodes.
 - Add stage-specific constraints with structured warnings and errors, scope-aware comparison and effective answer cardinality.

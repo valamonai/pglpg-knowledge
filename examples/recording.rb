@@ -52,7 +52,8 @@ module RecordingExample
   class Host
     attr_reader :sources, :redirects
 
-    def initialize(projection: Pglpg::Knowledge::KeyedEdges.new)
+    def initialize(projection: Pglpg::Knowledge::KeyedEdges.new, questions: self)
+      @questions = questions
       @projection = projection
       @sources = {}
       @redirects = {}
@@ -65,7 +66,7 @@ module RecordingExample
         { claim: attrs, links: attrs, assertion: attrs }
       end
       host = Pglpg::Knowledge::Host.new(actors: self, projects: self, permissions: self, sources: self,
-                                        materials: self, transactions: self, audit: self, questions: self,
+                                        materials: self, transactions: self, audit: self, questions: @questions,
                                         assertions: store)
       TournamentExample::Review.for(context, project: :league, host:)
     end

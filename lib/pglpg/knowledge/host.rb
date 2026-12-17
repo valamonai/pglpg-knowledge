@@ -24,6 +24,9 @@ module Pglpg
         unless citations.nil? || citations.respond_to?(:fetch_many)
           raise ConfigurationError, "citations must implement fetch_many"
         end
+        if adapters[:questions].is_a?(PostgresQuestions) && !assertions.is_a?(PostgresAssertions)
+          raise ConfigurationError, "PostgresQuestions requires PostgresAssertions"
+        end
         if assertions
           %i[atomic append lookup attributes current_claim projection].each do |operation|
             raise ConfigurationError, "assertions must implement #{operation}" unless assertions.respond_to?(operation)

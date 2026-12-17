@@ -19,6 +19,7 @@ module Pglpg
         @session = session
         @vocabulary = registry.vocabulary
         @host = host
+        @questions = host.questions if host.questions.is_a?(PostgresQuestions)
         @store = host.assertions or raise ConfigurationError, "configure an assertion store"
         @scope = scope
         @context = scope.fetch(:context)
@@ -60,7 +61,11 @@ module Pglpg
           assertion = materialize(row)
           @store.projection.insert(@context, assertion, attrs:) if created
           verify!(assertion, storage)
-          audit.call({ action: :assertion_recorded, assertion_id: assertion.assertion_id }.freeze) if created
+          changed = index(assertion, storage)
+          if created || changed
+            action = created ? :assertion_recorded : :question_reindexed
+            audit.call({ action:, assertion_id: assertion.assertion_id }.freeze)
+          end
           assertion
         end
       end
@@ -74,14 +79,27 @@ module Pglpg
         verify!(assertion, storage)
         return assertion unless current
 
-        target = @store.current_claim(assertion, **@scope)
-        return target if target == assertion.claim
-        return unless target.is_a?(Ref) && target.node?
-
-        canonical!(storage, target)
-        target
+        resolve(assertion, storage).ref
       rescue AccessDenied, InvalidRef
         nil
+      end
+
+      def each_current(ids)
+        return if ids.empty?
+
+        allowed = @host.permissions.allowed_ids(**@scope, kind: :assertions, ids: ids.freeze)
+        raise AccessDenied unless allowed.is_a?(Array) && (allowed - ids).empty?
+
+        rows = @store.lookup_many(allowed, context: @context, **@partition).to_a
+        sources = @session.sources(rows.map(&:source_revision))
+        rows.select! { |row| sources.key?(row.source_revision) }
+        projection = @store.projection
+        edges = projection.endpoints_many(@context, rows.map(&:id)) if projection.respond_to?(:endpoints_many)
+        claims = {}
+        rows.each do |row|
+          pair = visible_pair(row, sources[row.source_revision], edges, claims)
+          yield(*pair) if pair
+        end
       end
 
       def reproject(id)
@@ -97,11 +115,49 @@ module Pglpg
             audit.call({ action: :assertion_reprojected, assertion_id: id }.freeze)
           end
           verify!(assertion, storage)
+          if index(assertion, storage)
+            audit.call({ action: :question_reindexed, assertion_id: id }.freeze)
+          end
           assertion
         end
       end
 
       private
+
+      def index(assertion, storage)
+        @questions&.sync(assertion, **@scope, domain: @domain) do
+          claim = resolve(assertion, storage)
+          [claim, @session.keys(claim.statement).scope]
+        end
+      end
+
+      def resolve(assertion, storage)
+        target = @store.current_claim(assertion, **@scope)
+        return Statements::Record.new(target, assertion.statement) if target == assertion.claim
+        raise AccessDenied unless target.is_a?(Ref) && target.node? && target.graph == @graph.name
+
+        canonical!(storage, target)
+      end
+
+      def visible_pair(row, source, edges, claims)
+        assertion = materialize(row)
+        return unless source.respond_to?(:ref) && source.ref == assertion.source
+
+        storage, = projection(source)
+        if edges
+          return unless edges[row.id] == [assertion.source, assertion.claim]
+
+          original = claims[assertion.claim] ||= canonical!(storage, assertion.claim)
+          verify_identity!(assertion, original)
+        else
+          return unless @context.find(source.ref)
+
+          verify!(assertion, storage)
+        end
+        [assertion, resolve(assertion, storage)]
+      rescue AccessDenied, InvalidRef
+        nil
+      end
 
       def token(value)
         unless value.is_a?(String) || value.is_a?(Symbol) || value.is_a?(Integer)
@@ -184,7 +240,10 @@ module Pglpg
         endpoints = @store.projection.endpoints(@context, assertion.assertion_id)
         raise AccessDenied unless endpoints == [assertion.source, assertion.claim]
 
-        record = canonical!(storage, assertion.claim)
+        verify_identity!(assertion, canonical!(storage, assertion.claim))
+      end
+
+      def verify_identity!(assertion, record)
         unless @vocabulary.identity_key(record.statement, domain: @domain) ==
                @vocabulary.identity_key(assertion.statement, domain: @domain)
           raise AccessDenied

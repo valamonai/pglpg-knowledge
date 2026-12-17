@@ -58,7 +58,12 @@ module Pglpg
       def questions
         Questions.new(@scope.fetch(:context).graph.name) do |operation, filters|
           authorize!
-          @host.questions.fetch(**@scope, operation:, filters:)
+          adapter = @host.questions
+          if adapter.is_a?(PostgresQuestions)
+            adapter.fetch(**@scope, operation:, filters:, domain: @domain, registry: @registry, assertions: assertions)
+          else
+            adapter.fetch(**@scope, operation:, filters:)
+          end
         end
       end
 
