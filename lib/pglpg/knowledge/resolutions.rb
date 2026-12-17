@@ -23,20 +23,7 @@ module Pglpg
           selected = validate!(current, action, claims, citation_ids, reason)
           args = { question:, action:, claims:, citations: selected }.freeze
           authorize!(:resolve?, **args, reason:)
-          author = actor_id
-          actor = @session.actors([author])[author]
-          raise AccessDenied unless actor.respond_to?(:ref) && actor.ref.is_a?(Ref) && actor.ref.node?
-
-          # Recheck after policy callbacks, before appending any durable state.
-          check_snapshot!(row.reload, token)
-          id = @store.append(**args, action: action.to_s, actor_id: author, actor_node_id: actor.ref.id,
-                             project_key: @project.to_s, reason:)
-          @store.project(id, **@scope, **args, actor:)
-          result = visible(row, [id])[id] or raise AccessDenied
-          effective = @store.next_acceptance(row.effective_acceptance_id, action, id)
-          row.update!(latest_resolution_id: id, effective_acceptance_id: effective)
-          audit.call({ action: :resolution_recorded, resolution_id: result.id, question_id: }.freeze)
-          result
+          record(row, audit, args, reason) { check_snapshot!(row.reload, token) }
         end
       end
 
@@ -53,6 +40,28 @@ module Pglpg
       end
 
       private
+
+      def record(row, audit, args, reason, retirement: nil)
+        author = actor_id
+        actor = @session.actors([author])[author]
+        raise AccessDenied unless actor.respond_to?(:ref) && actor.ref.is_a?(Ref) && actor.ref.node?
+
+        # Recheck after policy callbacks, before appending any durable state.
+        yield
+        action = args.fetch(:action)
+        id = @store.append(**args, action: action.to_s, actor_id: author, actor_node_id: actor.ref.id,
+                           project_key: @project.to_s, reason:)
+        @store.project(id, **@scope, **args, actor:)
+        result = visible(row, [id])[id] or raise AccessDenied
+        effective = @store.next_acceptance(row.effective_acceptance_id, action, id)
+        row.update!(latest_resolution_id: id, effective_acceptance_id: effective)
+        event = { action: :resolution_recorded, resolution_id: result.id, question_id: result.question_id }
+        event[:retirement] = retirement if retirement
+        acknowledged = audit.call(event.freeze)
+        raise AdapterError, "retirement audit was not acknowledged" if retirement && acknowledged != true
+
+        result
+      end
 
       def write(id)
         @session.transaction do |audit|
@@ -77,16 +86,20 @@ module Pglpg
 
       def check_snapshot!(row, token)
         current = snapshot(row) or raise AccessDenied
-        unless token.is_a?(String) && token.bytesize == current.token.bytesize &&
-               OpenSSL.fixed_length_secure_compare(token, current.token)
-          raise StaleReview, "reload this question"
-        end
+        verify_token!(current, token)
 
         expected = [row.latest_resolution_id, row.effective_acceptance_id]
         actual = [current.latest&.id&.value, current.effective&.id&.value]
         raise AccessDenied unless actual == expected && @store.replay(current.question.id) == expected
 
         current
+      end
+
+      def verify_token!(current, token)
+        unless token.is_a?(String) && token.bytesize == current.token.bytesize &&
+               OpenSSL.fixed_length_secure_compare(token, current.token)
+          raise StaleReview, "reload this question"
+        end
       end
 
       def selection(values, type)
@@ -97,8 +110,7 @@ module Pglpg
         values.dup.freeze
       end
 
-      def validate!(current, action, claims, ids, reason)
-        prior = current.effective&.claims || []
+      def validate!(current, action, claims, ids, reason, prior: current.effective&.claims || [])
         case action
         when :accept
           raise InvalidDecision, "an answer is already accepted" unless prior.empty?

@@ -56,8 +56,7 @@ module Pglpg
           # Select the global endpoint first. An invisible replacement cannot
           # turn an earlier decision into the answer at the requested time.
           events = events.last(1) if last_only
-          verified = {}
-          snapshots = visible(row, events.flatten.compact.uniq) { |event| pinned(row, event, verified) }
+          snapshots = recorded_views(row, events.flatten.compact.uniq)
           events.filter_map do |latest_id, effective_id|
             latest = snapshots[latest_id]
             effective = snapshots[effective_id]
@@ -67,6 +66,11 @@ module Pglpg
                              effective ? effective.accepted : [].freeze)
           end
         end
+      end
+
+      def recorded_views(row, ids)
+        verified = {}
+        visible(row, ids) { |event| pinned(row, event, verified) }
       end
 
       # Authorize the original revision and the claim considered then. Live

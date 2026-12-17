@@ -108,7 +108,7 @@ module Pglpg
         -id.to_s
       end
 
-      def signature(row, question, citations, latest, effective)
+      def signature(row, question, citations, latest, effective, purpose: nil)
         candidates = question.candidates.map do |candidate|
           [candidate.claim.id, @session.keys(candidate.statement).statement.digest, candidate.assertion_ids.map(&:value)]
         end
@@ -121,6 +121,7 @@ module Pglpg
         parts = [@context.graph.name, @domain, @project.to_s, actor_id, row.id, row.lock_version, policy,
                  row.latest_resolution_id, row.effective_acceptance_id, latest&.id&.value, effective&.id&.value,
                  candidates, sources]
+        parts = [purpose, parts] if purpose
         @store.token(parts, **@scope, question:)
       end
 
