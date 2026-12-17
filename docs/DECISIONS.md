@@ -80,6 +80,10 @@ The visibility block receives `context:`, `project:`, `question:`, `actor:`, `cl
 - Return literal true from `permissions.resolve?(context:, project:, question:, action:, claims:, citations:, reason:)` for authorized reviewers. The writer locks the question, checks the snapshot and rechecks it after the policy callback. The resolution, graph links, pointers, lock version and `:resolution_recorded` audit event commit together.
 - Handle `Pglpg::Knowledge::StaleReview` by showing a fresh review for another decision. Handle `InvalidDecision` by asking the reviewer to correct the selection or reason. Treat `AccessDenied` as unavailable.
 
+## Investigate changed evidence
+
+Use [evidence impact](PROVENANCE.md) to find decisions that explicitly selected a citation linked to a withdrawn version. The lookup distinguishes the standing answer, latest decision and earlier history.
+
 ## Repair
 
 Reserve `permissions.rebuild_resolutions?(context:, project:, question_id:)` for trusted operators. Calling `session.rebuild_resolutions(question_id)` locks the question and replays its entire ordered history, including decisions hidden from the operator's ordinary review view. It repairs only the latest and effective pointers. A revocation leaves no accepted answer. Repairs increment the lock version and emit `:resolution_pointers_rebuilt` only when a pointer changes.

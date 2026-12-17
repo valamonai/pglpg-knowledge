@@ -48,6 +48,34 @@ module Pglpg
         end
       end
 
+      def impacts(citations, batch)
+        @store.transaction(@context) do
+          evidence = citations.index_by(&:id)
+          @store.using_citations(@project, evidence.keys).flat_map do |id, affected|
+            question = batch.questions[id]
+            row = batch.rows[id]
+            next [] unless row && question
+
+            # Resolve the real pointers even if they used different evidence.
+            ids = affected | [row.latest_resolution_id, row.effective_acceptance_id].compact
+            current = question.candidates.each_with_object({}) do |candidate, claims|
+              candidate.assertion_ids.each { |key| claims[key] = candidate.claim }
+            end
+            records = visible(question.id, ids, current:, evidence:)
+            latest, effective = pointers(question, row, records)
+            next [] unless latest
+
+            affected.filter_map do |key|
+              decision = records[key]
+              next unless decision
+
+              selected = decision.citation_ids.select { |cid| evidence.key?(cid) }.freeze
+              DecisionImpact.new(decision, selected, decision.id == effective&.id, decision.id == latest.id)
+            end
+          end
+        end
+      end
+
       def review(id)
         @store.transaction(@context) do
           row = @host.questions.review_row(id, context: @context, domain: @domain)
@@ -94,11 +122,11 @@ module Pglpg
         @store.token(parts, **@scope, question:)
       end
 
-      def pointers(question, row)
+      def pointers(question, row, records = nil)
         ids = [row.latest_resolution_id, row.effective_acceptance_id].compact.uniq
         return [nil, nil] if ids.empty?
 
-        records = visible(question.id, ids)
+        records ||= visible(question.id, ids)
         latest = records[row.latest_resolution_id]
         effective = records[row.effective_acceptance_id]
         return [nil, nil] unless latest && (!row.effective_acceptance_id || effective)
@@ -118,7 +146,7 @@ module Pglpg
         QuestionReview.apply(question, decision)
       end
 
-      def visible(question_id, ids)
+      def visible(question_id, ids, **verified)
         requested = ids.map { |id| ResolutionId.new(id) }.freeze
         return {} if requested.empty?
 
@@ -129,12 +157,12 @@ module Pglpg
           row = @store.find(id.value, question_id, @project)
           next unless row
 
-          record = materialize(question_id, row)
+          record = materialize(question_id, row, **verified)
           records[id.value] = record if record
         end
       end
 
-      def materialize(question_id, row)
+      def materialize(question_id, row, current: {}, evidence: {})
         actor = @session.actors([row.actor_id])[row.actor_id]
         return unless actor.respond_to?(:ref) && actor.ref == @context.graph.ref(:node, row.actor_node_id)
 
@@ -149,11 +177,14 @@ module Pglpg
           considered[id] = claim
           claims << claim if accepted
         end
-        return unless @assertions.visible_snapshot?(considered)
+        historical = considered.reject { |key, claim| current[key] == claim }
+        return unless historical.empty? || @assertions.visible_snapshot?(historical)
 
         claims = claims.uniq.freeze
         ids = @store.selections(row.id)
-        citations = @citations.for_history(ids)
+        citations = ids.filter_map { |id| evidence[id] }
+        missing = ids.reject { |id| evidence.key?(id) }
+        citations.concat(@citations.for_history(missing)) unless missing.empty?
         return unless citations.size == ids.size && citations.all? { |citation| citation.question_id == question_id }
 
         ref = @store.projection(@context, row, actor, claims, citations)

@@ -4,6 +4,8 @@ Configure how people review typed statements. A museum can select one current ga
 
 Record immutable source assertions in PostgreSQL and reuse a canonical statement for equivalent observations. A source revision and its field references describe where an observation came from. Reviewers can apply stage-specific validation and comparison rules. Store [review questions](docs/QUESTIONS.md) by subject, property and comparison scope. Each reviewer sees conflicts and counts for the reports they can access. Locate [reusable passages](docs/REFERENCES.md) in specific material versions. Use [citations](docs/CITATIONS.md) to attribute supporting and contradicting passages to individual claims. Record [review decisions](docs/DECISIONS.md) against that evidence and keep a standing answer visible while investigating new disagreements.
 
+Trace [source provenance](docs/PROVENANCE.md) from a claim to its primary sources. Follow a withdrawn version to dependent claims and decisions. The [interview example](examples/provenance.rb) shows how five publications can share one origin.
+
 ## Example
 
 ```ruby
@@ -40,7 +42,7 @@ See [recording assertions](docs/ASSERTIONS.md), the [public contract](docs/API.m
 
 ## Development
 
-Use Ruby 4.0 or later. Bundler pins a public development commit of [pglpg-statements](https://github.com/valamonai/pglpg-statements) alongside [pglpg](https://github.com/valamonai/pglpg) 0.5.x. Set `STATEMENTS_PATH` to test a local checkout instead. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The basic examples and contract tests run without Rails or a database connection. To include the PostgreSQL 18 tests, set `PGLPG_KNOWLEDGE_DATABASE_URL` to a dedicated test database before running the suite. The [recording](examples/recording.rb), [five scorecards](examples/questions.rb), [reference](examples/references.rb), [citation](examples/citations.rb) and [decision](examples/decisions.rb) examples use that variable. Use a separate database for the [projection benchmark](docs/PROJECTIONS.md).
+Use Ruby 4.0 or later. Bundler pins a public development commit of [pglpg-statements](https://github.com/valamonai/pglpg-statements) alongside [pglpg](https://github.com/valamonai/pglpg) 0.5.x. Set `STATEMENTS_PATH` to test a local checkout instead. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The basic examples and contract tests run without Rails or a database connection. To include the PostgreSQL 18 tests, set `PGLPG_KNOWLEDGE_DATABASE_URL` to a dedicated test database before running the suite. The [recording](examples/recording.rb), [five scorecards](examples/questions.rb), [reference](examples/references.rb), [citation](examples/citations.rb), [decision](examples/decisions.rb) and [provenance](examples/provenance.rb) examples use that variable. Use a separate database for the [projection benchmark](docs/PROJECTIONS.md).
 
 ```sh
 bundle install

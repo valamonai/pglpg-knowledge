@@ -70,7 +70,7 @@ module CitationExample
       @retired = Set.new
     end
 
-    def bind(context, project: :collection, suggestions: false, resolutions: nil, actors: self, registry: Review)
+    def bind(context, project: :collection, suggestions: false, resolutions: nil, provenance: nil, actors: self, registry: Review)
       assertions = Knowledge::PostgresAssertions.new(model: Assertion) do |source:, **|
         attrs = { level: source.level }
         { claim: attrs, links: attrs, assertion: attrs }
@@ -89,7 +89,7 @@ module CitationExample
       end
       host = Knowledge::Host.new(actors:, projects: self, permissions: self, sources: Directory.new(sources),
                                  materials: self, transactions: self, audit: self, questions:, assertions:,
-                                 references: reference_store, citations:, resolutions:)
+                                 references: reference_store, citations:, resolutions:, provenance:)
       registry.for(context, project:, host:)
     end
 
@@ -113,11 +113,11 @@ module CitationExample
     end
   end
 
-  def self.report(context, library, session, artwork, revision, material: nil, level: 1)
+  def self.report(context, library, session, artwork, revision, material: nil, level: 1, gallery: nil)
     source = context.insert_node(:SourceRevision, attrs: { level: })
     library.sources[revision] = Source.new(source, level)
     context.insert_edge(:PROVIDES, from: source, to: material.ref, attrs: { level: }) if material
-    statement = { subject: artwork, property: :stored_at, value: context.insert_node(:Gallery) }
+    statement = { subject: artwork, property: :stored_at, value: gallery || context.insert_node(:Gallery) }
     session.record(statement:, source_revision: revision, fields: %w[gallery], mapping: "location/v1",
                    activity: "import", extractor: "inventory/v1")
   end

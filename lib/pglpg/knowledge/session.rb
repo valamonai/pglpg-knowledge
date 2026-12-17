@@ -3,6 +3,8 @@
 module Pglpg
   module Knowledge
     class Session
+      include SourceQueries
+
       def initialize(registry, context, project, host)
         raise AccessDenied unless host.is_a?(Host) && context.is_a?(Context) && context.viewer && project
 

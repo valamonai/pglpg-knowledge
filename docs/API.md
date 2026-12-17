@@ -32,6 +32,10 @@ The [citation adapter](CITATIONS.md) adds `session.cite(question_id:, claim:, su
 
 With [PostgresResolutions](DECISIONS.md), `session.review(question_id)` returns the question, visible citations, latest decision, effective acceptance and a token. Submit `session.resolve(question_id:, token:, action:, claims: [], citation_ids: [], reason: nil)` to append a resolution. Pass the token the reviewer saw. Read authorized history with `session.resolutions_for(question_id)`. A privileged operator can repair decision pointers with `session.rebuild_resolutions(question_id)`.
 
+## Source provenance
+
+With the [source provenance adapter](PROVENANCE.md), `session.provenance_for(question_id:, claim:)` returns a candidate's citations, source trace and separate counts. List visible material versions with `session.versions_for(source_ref)`. Follow upstream dependencies with `session.origins_for(version_id)` or downstream claims and decisions with `session.evidence_impact(version_id)`. A traversal that exceeds its authorized result limits raises `TraversalLimit`.
+
 ## Logical IDs and read queries
 
 `Pglpg::Knowledge::QuestionId.new(value)` and `Pglpg::Knowledge::AssertionId.new(value)` wrap an opaque nonblank string or positive integer. The stored value and `to_s` are strings. Equal textual values compare equal only within the same ID type. The authoritative store allocates each ID once and retains it across rebuilds. The host maps IDs to physical keys. For instance, the tournament example uses an integer assertion key.

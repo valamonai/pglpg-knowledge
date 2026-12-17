@@ -44,6 +44,19 @@ module Pglpg
         end
       end
 
+      def for_versions(version_ids, registry:)
+        @store.transaction(@context) do
+          refs = @host.references.for_versions(version_ids, **@partition)
+          rows = authorized_rows(@partition.merge(reference_id: refs, draft: false), nil, false)
+          next [[], nil] if rows.empty?
+
+          batch = @host.questions.review_batch(rows.map(&:question_id).uniq, **@scope, registry:,
+                                               domain: @partition.fetch(:identity_domain), assertions: @assertions)
+          items = resolve(rows, batch.questions, false, sources: batch.sources)
+          [items.map(&:first), batch]
+        end
+      end
+
       def for_history(ids)
         read(ids:).map(&:first)
       end
@@ -168,15 +181,7 @@ module Pglpg
         @store.transaction(@context) do
           filters = @partition.merge(draft:)
           filters[:question_id] = questions.map { |q| q.id.value } if questions
-          kind = draft ? :citation_suggestions : :citations
-          type = draft ? SuggestionId : CitationId
-          requested = ids || @store.ids(**filters).map { |id| type.new(id) }
-          next [] if requested.empty?
-
-          grants = @host.permissions.allowed_ids(**@scope, kind:, ids: requested.freeze)
-          raise AccessDenied unless grants.is_a?(Array) && (grants - requested).empty?
-
-          rows = @store.rows(ids: grants, **filters)
+          rows = authorized_rows(filters, ids, draft)
           next [] if rows.empty?
 
           questions ||= rows.map(&:question_id).uniq.filter_map { |id| @question.call(QuestionId.new(id)) }
@@ -184,10 +189,24 @@ module Pglpg
         end
       end
 
-      def resolve(rows, questions, draft)
-        sources = {}
-        @assertions.each_current(rows.map { |row| AssertionId.new(row.assertion_id) }.uniq) do |assertion, _|
-          sources[assertion.assertion_id] = assertion
+      def authorized_rows(filters, ids, draft)
+        kind = draft ? :citation_suggestions : :citations
+        type = draft ? SuggestionId : CitationId
+        requested = ids || @store.ids(**filters).map { |id| type.new(id) }
+        return [] if requested.empty?
+
+        grants = @host.permissions.allowed_ids(**@scope, kind:, ids: requested.freeze)
+        raise AccessDenied unless grants.is_a?(Array) && (grants - requested).empty?
+
+        @store.rows(ids: grants, **filters)
+      end
+
+      def resolve(rows, questions, draft, sources: nil)
+        unless sources
+          sources = {}
+          @assertions.each_current(rows.map { |row| AssertionId.new(row.assertion_id) }.uniq) do |assertion, _|
+            sources[assertion.assertion_id] = assertion
+          end
         end
         references = @references.find_many(rows.map { |row| ReferenceId.new(row.reference_id) })
         projections = @store.projections(@context, rows) unless draft
