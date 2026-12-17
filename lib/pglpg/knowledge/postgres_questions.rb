@@ -1,0 +1,146 @@
+# frozen_string_literal: true
+
+module Pglpg
+  module Knowledge
+    # Keep stable identities separate from the rebuildable, current membership.
+    class PostgresQuestions
+      KEY = %i[identity_domain subject_id property_id scope_version scope_digest].freeze
+
+      def self.create_tables!(connection, questions:, memberships:, contributions:, assertions:, nodes_table:)
+        names = [questions, memberships, contributions].map(&:to_s)
+        unless names.uniq.size == 3 && names.all? { |name| /\A[a-z][a-z0-9_]{0,39}\z/.match?(name) }
+          raise ArgumentError, "expected three short, unqualified table names"
+        end
+
+        connection.transaction(requires_new: true) do
+          connection.create_table(questions, id: :uuid) do |t|
+            t.text :identity_domain, :property_id, :scope_digest, :scope_canonical, null: false
+            t.integer :scope_version, null: false
+            t.bigint :subject_id, null: false
+            t.bigint :lock_version, default: 0, null: false
+            t.uuid :latest_resolution_id, :effective_acceptance_id
+            t.index KEY, unique: true, name: "#{questions}_identity"
+            t.foreign_key nodes_table, column: :subject_id
+          end
+          connection.create_table(memberships) do |t|
+            t.uuid :question_id, null: false
+            t.bigint :claim_id, null: false
+            t.index %i[question_id claim_id], unique: true
+            t.index :claim_id
+            t.foreign_key questions, column: :question_id
+            t.foreign_key nodes_table, column: :claim_id
+          end
+          connection.create_table(contributions, id: false) do |t|
+            t.bigint :assertion_id, primary_key: true
+            t.bigint :membership_id
+            t.index :membership_id
+            t.foreign_key assertions, column: :assertion_id
+            t.foreign_key memberships, column: :membership_id
+          end
+        end
+      end
+
+      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil)
+        @questions = questions
+        @memberships = memberships
+        @contributions = contributions
+        @current = current
+        @provenance = provenance
+        @resolution = resolution
+        freeze
+      end
+
+      # Serialize replays of the same assertion before resolving its current
+      # revision and subject. Only affected questions are locked, in UUID order.
+      def sync(assertion, context:, project:, domain:)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+
+        id = assertion.assertion_id.value.to_i
+        @contributions.insert_all([{ assertion_id: id }], unique_by: :assertion_id)
+        link = @contributions.lock.find_by!(assertion_id: id)
+        old = @memberships.find(link.membership_id) if link.membership_id
+        if current?(assertion, context:, project:)
+          claim, key = yield
+          target = identify(domain, claim.statement, key) if key
+        end
+        return false if old.nil? && !target
+        return false if target && old&.question_id == target.id && old.claim_id == claim.ref.id
+
+        affected = @questions.where(id: [old&.question_id, target&.id].compact.uniq)
+        affected.order(:id).lock.load
+        member = @memberships.find_or_create_by!(question_id: target.id, claim_id: claim.ref.id) if target
+        link.update!(membership_id: member&.id)
+        old.delete if old && !@contributions.exists?(membership_id: old.id)
+        affected.update_all("lock_version = lock_version + 1")
+        true
+      end
+
+      def fetch(operation:, filters:, context:, project:, domain:, registry:, assertions:)
+        # Active Record may normalize malformed or differently formatted UUIDs.
+        if filters[:id] && !/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/.match?(filters[:id].value)
+          return nil
+        end
+
+        db = connection(context)
+        options = db.transaction_open? ? {} : { isolation: :repeatable_read }
+        db.transaction(**options) do
+          selection = @questions.where(identity_domain: domain)
+          selection = selection.where(subject_id: filters[:subject].id) if filters[:subject]
+          selection = selection.where(id: filters[:id].value) if filters[:id]
+          review = QuestionReview.new(registry, domain, @provenance, @resolution, context:, project:)
+          visible = selection.find_in_batches(batch_size: 50).lazy.flat_map do |rows|
+            eligible(rows, assertions, review, context:, project:)
+          end
+          visible = visible.select(&:pending?) if filters[:state] == :pending
+          case operation
+          when :find then visible.first
+          when :count then visible.count
+          when :list then visible.drop((filters[:page] - 1) * filters[:per]).take(filters[:per]).to_a
+          end
+        end
+      end
+
+      private
+
+      def connection(context)
+        db = context.graph.connection
+        unless [@questions, @memberships, @contributions].all? { |model| model.lease_connection.equal?(db) }
+          raise AdapterError, "question models must use the graph connection"
+        end
+        db
+      end
+
+      def current?(assertion, **scope)
+        case @current.call(assertion:, **scope)
+        when true then true
+        when false then false
+        else raise AdapterError, "expected a revision status"
+        end
+      end
+
+      def identify(domain, statement, key)
+        identity = { identity_domain: domain, subject_id: statement.subject.id, property_id: statement.property.to_s,
+                     scope_version: key.version, scope_digest: key.digest }
+        @questions.insert_all([identity.merge(scope_canonical: key.canonical)], unique_by: KEY)
+        row = @questions.uncached { @questions.find_by!(identity) }
+        raise AccessDenied unless row.scope_canonical == key.canonical
+
+        row
+      end
+
+      def eligible(rows, assertions, review, **scope)
+        members = @memberships.where(question_id: rows.map(&:id)).index_by(&:id)
+        links = @contributions.where(membership_id: members.keys).order(:assertion_id).pluck(:assertion_id, :membership_id)
+        by_id = links.to_h { |id, member| [AssertionId.new(id), members.fetch(member)] }
+        groups = Hash.new { |h, k| h[k] = [] }
+        assertions.each_current(by_id.keys) do |assertion, claim|
+          member = by_id.fetch(assertion.assertion_id)
+          next unless member.claim_id == claim.ref.id && current?(assertion, **scope)
+
+          groups[member.question_id] << [assertion, claim]
+        end
+        review.build(rows, groups)
+      end
+    end
+  end
+end

@@ -74,4 +74,6 @@ The default `KeyedEdges` projection inserts a required integer assertion key uni
 
 For consolidation, pass `redirects:` as a callable receiving `assertion:`, `context:` and `project:`. The host resolves an authorized final target and returns its canonical node ref, the original claim for no redirect, or nil if unavailable. The session rechecks visibility and domain on the destination. Redirects never rewrite stored snapshots or move the original edge.
 
+With [question indexing](QUESTIONS.md) enabled, replay also reconciles the contribution of the original assertion against its current revision status and destination.
+
 A different projection can implement `insert(context, assertion, attrs:)` and `endpoints(context, id)` returning a visible pair of refs or nil. The [comparison](PROJECTIONS.md) uses this boundary to test an assertion-node representation.

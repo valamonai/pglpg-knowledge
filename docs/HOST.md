@@ -24,6 +24,8 @@ A [citation requirement](POLICIES.md#citation-checks) uses `permissions.allowed_
 
 The batch kind is the adapter name. Authorize the IDs together and reapply visibility at load time. Only return requested records. The session checks membership again on execution. The host remains responsible for access changes during a query and visibility of every field it returns.
 
+For a built-in implementation, configure [PostgresQuestions](QUESTIONS.md) together with PostgresAssertions. This adds transactional question indexing and replay to assertion writes.
+
 Question filters may include `state: :pending` and `subject:`. List adds `page:` and `per:`. Find adds a typed `id:`. Compute membership, current status and conflicts from visible candidates in one consistent snapshot. Resolve an effective decision before testing its visibility to prevent a hidden replacement from revealing an earlier answer. Apply eligibility before ordering, counting and pagination. Include a stable ID as the final ordering key. Return an array of distinct questions, a nonnegative count, or one question or nil, respectively. Never expose hidden material in aggregates.
 
 ## Ownership and transaction boundary

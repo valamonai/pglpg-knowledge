@@ -13,6 +13,20 @@ module Pglpg
         link = context.find_edge(:ASSERTS, assertion_id: id.value.to_i)
         [link.source, link.target] if link
       end
+
+      # The keyed edge query also applies visibility to both endpoints.
+      def endpoints_many(context, ids)
+        result = {}
+        ids.each_slice([500, Pglpg.configuration.max_rows].min) do |batch|
+          links = context.match.node(:source).out(:ASSERTS, :claim, edge: :link)
+                         .where(link: { assertion_id: batch }).return(:link).to_a
+          links.each do |row|
+            link = row.fetch(:link)
+            result[link[:assertion_id]] = [link.source, link.target]
+          end
+        end
+        result
+      end
     end
 
     # One host-owned append-only table for each graph. The graph's assertion
@@ -86,6 +100,12 @@ module Pglpg
         row = @model.uncached { @model.find_by(attributes.slice(*KEY)) }
         raise AccessDenied unless row
         [row, inserted.rows.any?]
+      end
+
+      def lookup_many(ids, context:, **scope)
+        raise AdapterError, "expected the graph connection" unless @model.lease_connection.equal?(context.graph.connection)
+
+        @model.where(id: ids.map(&:value), **scope).order(:id)
       end
 
       def lookup(id, **scope)
