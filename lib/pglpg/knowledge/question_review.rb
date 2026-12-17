@@ -66,13 +66,19 @@ module Pglpg
         end.freeze
         id = QuestionId.new(row.id)
         decision = snapshot(row, id, candidates.map(&:claim))
-        accepted = decision ? decision.accepted.uniq.freeze : [].freeze
-        pending = !decision || conflicts.any? do |pair|
+        statement = candidates.first.statement
+        question = Question.new(id, statement.subject, statement.property, candidates, totals, conflicts, [].freeze, :pending)
+        self.class.apply(question, decision)
+      end
+
+      def self.apply(question, decision)
+        return question unless decision
+
+        accepted = decision.accepted.uniq.freeze
+        pending = question.conflicts.any? do |pair|
           (pair - decision.considered).any? && (accepted.empty? || pair.intersect?(accepted))
         end
-        statement = candidates.first.statement
-        Question.new(id, statement.subject, statement.property, candidates, totals, conflicts,
-                     accepted, pending ? :pending : :reviewed)
+        question.with(effective_acceptance: accepted, state: pending ? :pending : :reviewed)
       end
 
       def snapshot(row, id, visible)

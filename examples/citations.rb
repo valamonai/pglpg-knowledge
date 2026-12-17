@@ -70,7 +70,7 @@ module CitationExample
       @retired = Set.new
     end
 
-    def bind(context, project: :collection, suggestions: false)
+    def bind(context, project: :collection, suggestions: false, resolutions: nil, actors: self, registry: Review)
       assertions = Knowledge::PostgresAssertions.new(model: Assertion) do |source:, **|
         attrs = { level: source.level }
         { claim: attrs, links: attrs, assertion: attrs }
@@ -87,10 +87,10 @@ module CitationExample
                  context.find(candidate.claim).attrs.fetch(:level)].max
         { node: { level: }, links: { level: } }
       end
-      host = Knowledge::Host.new(actors: self, projects: self, permissions: self, sources: Directory.new(sources),
+      host = Knowledge::Host.new(actors:, projects: self, permissions: self, sources: Directory.new(sources),
                                  materials: self, transactions: self, audit: self, questions:, assertions:,
-                                 references: reference_store, citations:)
-      Review.for(context, project:, host:)
+                                 references: reference_store, citations:, resolutions:)
+      registry.for(context, project:, host:)
     end
 
     def allowed_ids(context:, project:, kind:, ids:)

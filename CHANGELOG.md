@@ -2,6 +2,9 @@
 
 ## 0.1.0 (unreleased)
 
+- Record immutable [review decisions](docs/DECISIONS.md) with the exact assertions considered and citations selected. Check the review token and policy under the question lock.
+- Track the latest decision and the standing answer independently. Replay ordered history to repair both pointers. Include a [curator example](examples/decisions.rb).
+
 - Add [claim-specific citations](docs/CITATIONS.md) through `session.cite`, `session.citation` and `session.citations_for`. Validate selected support against the current authorized evidence path.
 - Record reviewer identity, time and the supplying assertion. Count distinct visible passages per question and candidate.
 - Keep optional `suggest_citation` drafts separate from confirmed citations. Require explicit `confirm_citation` by a different authorized reviewer.

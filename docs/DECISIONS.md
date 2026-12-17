@@ -1,0 +1,85 @@
+# Review decisions
+
+Suppose a curator accepts a gallery assignment based on page 12 of a catalogue. A second card places the artwork in another gallery. The question reopens. The curator can request a signed loan form while everyone with access still sees the accepted gallery.
+
+Run `bundle exec ruby examples/decisions.rb` with `PGLPG_KNOWLEDGE_DATABASE_URL` set to an empty disposable PostgreSQL database. The [example](../examples/decisions.rb) creates this case and rolls it back.
+
+## Review one question
+
+Configure `constraint :citation_required, on: %i[acceptance publishing]` on each [property](POLICIES.md) that needs explicit support. The example uses this rule. Without it, the host can allow decisions without citations.
+
+```ruby
+review = session.review(question_id)
+# Display review.question.candidates and review.citations to the reviewer.
+# Retain this token until submission. The reviewer selects the claim and citation.
+decision = session.resolve(
+  question_id: question_id, token: review.token, action: :accept,
+  claims: [candidate.claim], citation_ids: [support.id]
+)
+
+session.resolutions_for(question_id).map(&:action) # => [:accept]
+```
+
+Use a typed `QuestionId`. A missing or invisible question returns nil from `review`. A visible review contains the question, its authorized [citations](CITATIONS.md), the latest decision, the effective acceptance and an opaque token. Pass the original token. Generating a new token on submit bypasses the reviewer's opportunity to inspect new information.
+
+Supply the complete selection as arrays of distinct canonical claim refs and typed `CitationId` values. Both arrays default to empty. The writer checks each selected claim against the others under its acceptance policy. When support is required, each chosen claim needs at least one explicitly selected, visible `:supports` citation for that exact claim. A contradiction, suggestion, or supporting passage attributed only to another candidate cannot meet the requirement. Reaffirming or replacing an answer requires a fresh selection. The reviewer may select a still-valid citation again.
+
+## What each decision changes
+
+Every successful action appends a resolution and advances `latest`. Only the actions below that change the answer update `effective`.
+
+| Action | Required selection | Effect on the accepted answer |
+| --- | --- | --- |
+| `:accept` | One or more claims when no answer stands | Establish the selected set |
+| `:replace` | A different complete set and a reason | Replace the standing set |
+| `:reaffirm` | The same complete set | Renew the decision on that set |
+| `:request_evidence` | A reason describing what is missing | Keep the current answer |
+| `:dispute` | A reason if the host sets `dispute_reason: true` | Keep the current answer |
+| `:revoke` | An existing acceptance | Clear it and reopen the question |
+
+The last three actions take no claims and allow zero citations. The host handles any notifications. A newly visible conflict with an accepted answer reopens review. A second report making the same claim adds provenance without reopening the question.
+
+`session.resolutions_for(question_id)` returns visible history in decision order. Each `Resolution` records its typed ID, graph ref, question ID, action, accepted claims for this action, actor ID, reason and time. Its `considered` map pins each visible assertion ID to the claim considered at that time. The `assertion_ids` and the explicitly selected `citation_ids` are separate. New reports cannot change an earlier decision.
+
+## Install the PostgreSQL adapter
+
+Use the [assertion](ASSERTIONS.md), [question](QUESTIONS.md), [reference](REFERENCES.md) and [citation](CITATIONS.md) stores on the graph connection. Declare the agent label and citation schema before adding the decision projection. In the host migration, provide table names for all dependencies.
+
+```ruby
+# In the graph definition
+Pglpg::Knowledge::PostgresResolutions.declare_on(self, agent: :Agent)
+
+# In the host migration
+Pglpg::Knowledge::PostgresResolutions.create_tables!(
+  connection, resolutions: :resolutions, considered: :considered_assertions,
+  selections: :selected_citations, questions: Question.table_name,
+  assertions: Assertion.table_name, citations: Attribution.table_name,
+  nodes_table: Graph.nodes_table
+)
+```
+
+Map three plain Active Record models to these tables. Keep the trigger functions and deferred foreign keys in schema dumps. The writer inserts the input rows first. Inserting the resolution seals both sets of inputs. PostgreSQL rejects later additions, updates and deletions. Restrict direct writes to the graph, question pointers and underlying tables.
+
+```ruby
+# Pass this store as resolutions: to Host.new
+store = Pglpg::Knowledge::PostgresResolutions.new(
+  resolutions: Resolution, considered: ConsideredAssertion, selections: SelectedCitation,
+  secret: signing_key, revision: policy.method(:review_revision), dispute_reason: false
+) do |**inputs|
+  policy.resolution_visibility(**inputs)
+end
+```
+
+The visibility block receives `context:`, `project:`, `question:`, `actor:`, `claims:`, `citations:` and `action:`. Return graph visibility attributes under `:question`, `:node` and `:links`. The question node is shared across its decisions. Protect each resolution and its edges according to all its inputs. The graph connects a ReviewQuestion to each Resolution through `HAS_RESOLUTION`, and an Agent to the Resolution through `MADE`. A Resolution links to chosen canonical statements through `ACCEPTS` and selected citations through `USES_CITATION`. Each Citation already uses `USES` for its Reference. Reasons and input lists reside in the protected tables.
+
+## Permissions and stale forms
+
+- Supply a private signing key of at least 32 bytes shared by the host processes. Key rotation invalidates open forms. The token binds the actor, graph, domain, project, question version, decision pointers, policy, candidates, visible assertion IDs, citations, material fingerprints and host revision.
+- Implement `review_revision(context:, project:, question:)` with a nonblank string or integer. Advance it for changes outside the stored question, including host policy, access and displayed material without citations. Serialize these updates with decision writes under the same question lock. A revision callback alone cannot prevent concurrent changes.
+- Provide `actors.current_id` and `actors.fetch_many` returning records with a graph `ref`. Grant `:actors` by string ID and `:resolutions` by `ResolutionId` through `permissions.allowed_ids`. The reader rechecks the actor, original inputs, evidence path and graph projection. A restricted current decision cannot expose a superseded answer. A reviewer missing either required decision cannot submit a replacement.
+- Return literal true from `permissions.resolve?(context:, project:, question:, action:, claims:, citations:, reason:)` for authorized reviewers. The writer locks the question, checks the snapshot and rechecks it after the policy callback. The resolution, graph links, pointers, lock version and `:resolution_recorded` audit event commit together.
+- Handle `Pglpg::Knowledge::StaleReview` by showing a fresh review for another decision. Handle `InvalidDecision` by asking the reviewer to correct the selection or reason. Treat `AccessDenied` as unavailable.
+
+## Repair
+
+Reserve `permissions.rebuild_resolutions?(context:, project:, question_id:)` for trusted operators. Calling `session.rebuild_resolutions(question_id)` locks the question and replays its entire ordered history, including decisions hidden from the operator's ordinary review view. It repairs only the latest and effective pointers. A revocation leaves no accepted answer. Repairs increment the lock version and emit `:resolution_pointers_rebuilt` only when a pointer changes.

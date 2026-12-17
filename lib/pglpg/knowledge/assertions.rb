@@ -84,7 +84,21 @@ module Pglpg
         nil
       end
 
-      def each_current(ids)
+      # History checks the original source and the claim considered at that
+      # time. A later redirect must not rewrite the reviewer's inputs.
+      def visible_snapshot?(considered)
+        verified = {}
+        each_verified(considered.keys, historical: considered) do |assertion, record|
+          verified[assertion.assertion_id] = record.ref
+        end
+        verified == considered
+      end
+
+      def each_current(ids, &block)
+        each_verified(ids, historical: nil, &block)
+      end
+
+      def each_verified(ids, historical:)
         return if ids.empty?
 
         allowed = @host.permissions.allowed_ids(**@scope, kind: :assertions, ids: ids.freeze)
@@ -97,10 +111,12 @@ module Pglpg
         edges = projection.endpoints_many(@context, rows.map(&:id)) if projection.respond_to?(:endpoints_many)
         claims = {}
         rows.each do |row|
-          pair = visible_pair(row, sources[row.source_revision], edges, claims)
+          pair = visible_pair(row, sources[row.source_revision], edges, claims, historical)
           yield(*pair) if pair
         end
       end
+
+      private :each_verified
 
       def reproject(id)
         write do |audit|
@@ -139,7 +155,7 @@ module Pglpg
         canonical!(storage, target)
       end
 
-      def visible_pair(row, source, edges, claims)
+      def visible_pair(row, source, edges, claims, historical)
         assertion = materialize(row)
         return unless source.respond_to?(:ref) && source.ref == assertion.source
 
@@ -154,7 +170,10 @@ module Pglpg
 
           verify!(assertion, storage)
         end
-        [assertion, resolve(assertion, storage)]
+        return [assertion, resolve(assertion, storage)] unless historical
+
+        target = historical.fetch(assertion.assertion_id)
+        [assertion, claims[target] ||= canonical!(storage, target)]
       rescue AccessDenied, InvalidRef
         nil
       end

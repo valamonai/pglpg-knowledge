@@ -28,6 +28,10 @@ With [reference storage](REFERENCES.md) configured, `session.materials(ids)` res
 
 The [citation adapter](CITATIONS.md) adds `session.cite(question_id:, claim:, supplied_by:, reference_id:, stance:)`, `session.citation(id)` and `session.citations_for(question_id:, claim:)`. A confirmed `CitationId` can be selected for an acceptance or publishing check. Separate opt-in suggestions require explicit reviewer confirmation.
 
+## Review decisions
+
+With [PostgresResolutions](DECISIONS.md), `session.review(question_id)` returns the question, visible citations, latest decision, effective acceptance and a token. Submit `session.resolve(question_id:, token:, action:, claims: [], citation_ids: [], reason: nil)` to append a resolution. Pass the token the reviewer saw. Read authorized history with `session.resolutions_for(question_id)`. A privileged operator can repair decision pointers with `session.rebuild_resolutions(question_id)`.
+
 ## Logical IDs and read queries
 
 `Pglpg::Knowledge::QuestionId.new(value)` and `Pglpg::Knowledge::AssertionId.new(value)` wrap an opaque nonblank string or positive integer. The stored value and `to_s` are strings. Equal textual values compare equal only within the same ID type. The authoritative store allocates each ID once and retains it across rebuilds. The host maps IDs to physical keys. For instance, the tournament example uses an integer assertion key.

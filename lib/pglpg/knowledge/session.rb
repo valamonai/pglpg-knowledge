@@ -81,6 +81,14 @@ module Pglpg
 
       def questions = question_query(evidence: true)
 
+      def review(question_id) = resolutions.review(question_id)
+      def resolutions_for(question_id) = resolutions.history(question_id)
+      def rebuild_resolutions(question_id) = resolutions.rebuild(question_id)
+
+      def resolve(question_id:, token:, action:, claims: [], citation_ids: [], reason: nil)
+        resolutions.resolve(question_id:, token:, action:, claims:, citation_ids:, reason:)
+      end
+
       def transaction
         raise ArgumentError, "a transaction block is required" unless block_given?
 
@@ -110,11 +118,20 @@ module Pglpg
           adapter = @host.questions
           if adapter.is_a?(PostgresQuestions)
             reader = citations if evidence && operation != :count && @host.citations.is_a?(PostgresCitations)
+            decisions = resolutions if evidence && @host.resolutions
             adapter.fetch(**@scope, operation:, filters:, domain: @domain, registry: @registry, assertions: assertions,
-                          citations: reader)
+                          citations: reader, resolutions: decisions, host_snapshot: @host.resolutions.nil?)
           else
             adapter.fetch(**@scope, operation:, filters:)
           end
+        end
+      end
+
+      def resolutions
+        raise ConfigurationError, "configure a resolution store" unless @host.resolutions
+
+        Resolutions.new(self, @host, @domain, @scope, assertions, citations, @registry) do |id|
+          question_query(evidence: false).find(id)
         end
       end
 

@@ -75,6 +75,15 @@ module Pglpg
         true
       end
 
+      def review_row(id, context:, domain:, lock: false)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+        raise ArgumentError, "expected a QuestionId" unless id.is_a?(QuestionId)
+
+        row = @questions.where(id: id.value, identity_domain: domain)
+        result = (lock ? row.lock : row).first
+        result if result && result.id == id.value
+      end
+
       def with_evidence_lock(id, context:, domain:)
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
 
@@ -84,7 +93,8 @@ module Pglpg
         yield -> { row.update_all("lock_version = lock_version + 1") }
       end
 
-      def fetch(operation:, filters:, context:, project:, domain:, registry:, assertions:, citations: nil)
+      def fetch(operation:, filters:, context:, project:, domain:, registry:, assertions:, citations: nil,
+                resolutions: nil, host_snapshot: true)
         # Active Record may normalize malformed or differently formatted UUIDs.
         if filters[:id] && !/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/.match?(filters[:id].value)
           return nil
@@ -96,9 +106,10 @@ module Pglpg
           selection = @questions.where(identity_domain: domain)
           selection = selection.where(subject_id: filters[:subject].id) if filters[:subject]
           selection = selection.where(id: filters[:id].value) if filters[:id]
-          review = QuestionReview.new(registry, domain, @provenance, @resolution, context:, project:)
+          review = QuestionReview.new(registry, domain, @provenance, host_snapshot ? @resolution : nil, context:, project:)
           visible = selection.find_in_batches(batch_size: 50).lazy.flat_map do |rows|
             items = eligible(rows, assertions, review, context:, project:)
+            items = resolutions.decorate(items, rows) if resolutions
             citations ? citations.with_counts(items) : items
           end
           visible = visible.select(&:pending?) if filters[:state] == :pending
