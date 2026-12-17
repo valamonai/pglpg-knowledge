@@ -53,4 +53,25 @@ jobs:
           HISTORY=2 SAMPLES=2 bundle exec ruby bench/views.rb
       - run: bundle exec ruby examples/collection.rb
       - run: bundle exec ruby examples/tournament.rb
-      - run: gem build pglpg-knowledge.gemspec --strict
+      - name: Verify installed examples and rerun the suite outside the checkout
+        env:
+          PGPASSWORD: postgres
+          PGLPG_KNOWLEDGE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/knowledge_consumer
+        run: |
+          createdb -h 127.0.0.1 -U postgres knowledge_consumer
+          bundle cache
+          mkdir -p tmp
+          export STATEMENTS_GEM="$PWD/tmp/pglpg-statements-0.1.0.gem"
+          statements="$(bundle info --path pglpg-statements)"
+          (cd "$statements" && gem build pglpg-statements.gemspec --strict --output "$STATEMENTS_GEM")
+          script/check-package --local
+          (cd pkg && sha256sum --check *.gem.sha256)
+      - name: Retain candidate and test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: pglpg-knowledge-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            pkg/*.gem
+            pkg/*.gem.sha256
+            pkg/installed-rspec.json

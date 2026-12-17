@@ -6,6 +6,28 @@ require_relative "support/scorecards"
 RSpec.describe "Recording assertions" do
   include_context "scorecards"
 
+  it "keeps existing assertions and their recording times when observation columns are added" do
+    original = record
+    connection = db.lease_connection
+    # Reproduce the earlier layout on the disposable table. Every record in
+    # this fixture has unknown event and observation times.
+    connection.remove_column(rows.table_name, :event_at)
+    connection.remove_column(rows.table_name, :observed_through)
+    connection.change_column_default(rows.table_name, :created_at, -> { "now()" })
+
+    connection.add_column(rows.table_name, :event_at, :datetime, precision: 6)
+    connection.add_column(rows.table_name, :observed_through, :datetime, precision: 6)
+    connection.change_column_default(rows.table_name, :created_at, -> { "statement_timestamp()" })
+    rows.reset_column_information
+    expect(reader.assertion(original.assertion_id)).to eq(original)
+    expect(record).to eq(original)
+    expect(totals).to eq([1, 1, 1, 1])
+  ensure
+    # The surrounding fixture rolls the DDL back. Do not reuse SELECT *
+    # plans prepared with the migrated column order in later examples.
+    rows.reset_column_information
+  end
+
   it "reuses a claim while keeping each independent source and every field reference" do
     first = record
     other = record(source_revision: add_card("card-2"))

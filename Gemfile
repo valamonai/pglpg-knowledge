@@ -3,11 +3,11 @@
 source "https://rubygems.org"
 gemspec
 
-# Pin the public development snapshot until the first release is available.
+# Develop against the reviewed package candidate until it reaches the registry.
 if ENV["STATEMENTS_PATH"]
   gem "pglpg-statements", path: ENV.fetch("STATEMENTS_PATH")
-else
+elsif ENV["RELEASED_STATEMENTS"] != "1"
   gem "pglpg-statements", git: "https://github.com/valamonai/pglpg-statements.git",
-                          ref: "aba3250db98e584cc04b8e056ff12e3061324778"
+                          ref: "cced7a0829ead091afb4e3dcadfff8c1af4806a5"
 end
 gem "rspec", "~> 3.13"

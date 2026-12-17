@@ -70,6 +70,8 @@ module CitationExample
       @retired = Set.new
     end
 
+    def source_directory = Directory.new(sources)
+
     def bind(context, project: :collection, suggestions: false, resolutions: nil, provenance: nil, queue: nil, facets: nil, actors: self, registry: Review)
       assertions = Knowledge::PostgresAssertions.new(model: Assertion) do |source:, **|
         attrs = { level: source.level }
@@ -85,7 +87,7 @@ module CitationExample
                  context.find(candidate.claim).attrs.fetch(:level)].max
         { node: { level: }, links: { level: } }
       end
-      host = Knowledge::Host.new(actors:, projects: self, permissions: self, sources: Directory.new(sources),
+      host = Knowledge::Host.new(actors:, projects: self, permissions: self, sources: source_directory,
                                  materials: self, transactions: self, audit: self, questions:, assertions:,
                                  references: reference_store, citations:, resolutions:, provenance:)
       registry.for(context, project:, host:)
@@ -98,7 +100,7 @@ module CitationExample
     def allowed_ids(context:, project:, kind:, ids:)
       return [] unless project?(context:, project:)
       return ids if %i[assertions citations citation_suggestions].include?(kind)
-      return Directory.new(sources).fetch_many(context:, project:, ids:).keys if kind == :sources
+      return source_directory.fetch_many(context:, project:, ids:).keys if kind == :sources
 
       super
     end
