@@ -4,7 +4,7 @@ The application depends on pglpg-knowledge. Knowledge depends on pglpg-statement
 
 ## Adapter contract
 
-Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and an optional citation adapter. Each callback receives `context:` and `project:`. Derive the actor from `context.viewer`. The additional keywords are listed in the table.
+Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and optional citation and assertion adapters. Each callback receives `context:` and `project:`. Derive the actor from `context.viewer`. The additional keywords are listed in the table.
 
 | Adapter | Required methods | Responsibility |
 | --- | --- | --- |
@@ -17,6 +17,8 @@ Build `Pglpg::Knowledge::Host.new` with the eight required adapters below and an
 | `transactions` | `transaction(&block)` | Yield once inside the host transaction. Propagate exceptions and roll back all writes. |
 | `audit` | `append(event:)` | Append the event and authenticated actor in that transaction. Raise on failure. |
 | `citations` (optional) | `fetch_many(ids:)` | Resolve visible, current citation IDs to `Pglpg::Knowledge::CitationLink` values. |
+
+An optional `assertions:` store enables [recording and projection](ASSERTIONS.md). Provide `actors.current_id`, an explicit `permissions.record?` grant, and batch permissions for source revisions and logical assertion IDs. The assertion table belongs to the host. The default projection uses a single keyed edge.
 
 A [citation requirement](POLICIES.md#citation-checks) uses `permissions.allowed_ids` with `kind: :citations`. Resolve each allowed ID through its authorized, immutable evidence path. Omit stale, missing or inaccessible references and material versions. Return a hash such as `{ 17 => Pglpg::Knowledge::CitationLink.new(key, :supports) }`, using the complete domain-scoped statement identity key from the stored target. Only `:supports` can qualify. Keep `:contradicts` as a separate stance. Never construct the target from the candidate being validated.
 
@@ -34,7 +36,7 @@ Question filters may include `state: :pending` and `subject:`. List adds `page:`
 | Graph links such as ASSERTS | Projection writer using the same transaction and stable authoritative IDs |
 | Audit events | Host audit adapter |
 
-The host supplies these stores. This version declares contracts and allocates no tables. A canonical node can serve as the candidate for both entity and scalar values. A source assertion records provenance. Supporting evidence requires separate attribution. Rebuilding a projection must retain logical IDs.
+The host supplies these stores. The host migration explicitly installs the assertion table. Binding a session allocates no tables. A canonical node can serve as the candidate for both entity and scalar values. A source assertion records provenance. Supporting evidence requires separate attribution. Rebuilding a projection must retain logical IDs.
 
 For PostgreSQL, bind the host's stores to the same checked-out connection as the graph. Implement `transaction(context:, project:, &work)` by delegating to `context.graph.connection.transaction(&work)`. Execute the indexed question queries with bound values and batched lookups on that connection. Use the same snapshot for reads that must agree.
 

@@ -42,6 +42,14 @@ module Pglpg
         end
       end
 
+      def record(statement:, source_revision:, fields:, mapping:, activity:, extractor:)
+        assertions.record(statement:, source_revision:, fields:, mapping:, activity:, extractor:)
+      end
+
+      def assertion(id) = assertions.find(id)
+      def current_claim(id) = assertions.find(id, current: true)
+      def reproject(id) = assertions.reproject(id)
+
       def actors(ids) = batch(:actors, ids)
       def projects(ids) = batch(:projects, ids)
       def sources(ids) = batch(:sources, ids)
@@ -76,6 +84,13 @@ module Pglpg
       end
 
       private
+
+      def assertions
+        authorize!
+        raise AccessDenied unless @host.projects.identity_domain(**@scope) == @domain
+
+        Assertions.new(self, @registry, @host, @domain, @scope)
+      end
 
       # Never cache a membership decision in a long-lived query or session.
       def authorize!
