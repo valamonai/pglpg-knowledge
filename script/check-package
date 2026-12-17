@@ -16,30 +16,17 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(ruby -rtime -e '
 gem build pglpg-knowledge.gemspec --strict --output "$archive"
 ruby script/verify-package.rb "$archive"
 
-# Populate the offline cache without inheriting old companion builds.
-for file in vendor/cache/*.gem; do
-  [[ -f "$file" ]] || continue
-  case "$(basename "$file")" in
-    pglpg-knowledge-*|pglpg-statements-*) continue ;;
-  esac
-  cp "$file" "$consumer/vendor/cache/"
-done
-if [[ -n "${STATEMENTS_GEM:-}" ]]; then
-  ruby -rrubygems/package -rdigest -e '
-    package = Gem::Package.new(ARGV.fetch(0))
-    package.verify
-    abort "wrong Statements package" unless package.spec.full_name == "pglpg-statements-0.1.0"
-    puts "Local Statements candidate, SHA-256 #{Digest::SHA256.file(ARGV[0]).hexdigest}"
-  ' "$STATEMENTS_GEM"
-  cp "$STATEMENTS_GEM" "$consumer/vendor/cache/pglpg-statements-0.1.0.gem"
-else
-  echo "Resolving Statements from the registry"
-fi
+# Keep the build interpreter when leaving the version-managed checkout.
+build_ruby="$(ruby -rrbconfig -e 'print File.realpath(RbConfig.ruby)')"
+export PATH="$(dirname "$build_ruby"):$PATH"
+
+# Only Knowledge comes from the checkout. The empty consumer fetches both
+# released companions from RubyGems and verifies their exact minimum builds.
 cp "$archive" "$consumer/vendor/cache/"
 cd "$consumer"
 db="$PGLPG_KNOWLEDGE_DATABASE_URL"
 unset BUNDLE_GEMFILE BUNDLE_APP_CONFIG BUNDLE_FROZEN BUNDLE_DEPLOYMENT RUBYLIB RUBYOPT
-unset SOURCE_DATE_EPOCH STATEMENTS_PATH DATABASE_URL PGLPG_KNOWLEDGE_DATABASE_URL
+unset SOURCE_DATE_EPOCH DATABASE_URL PGLPG_KNOWLEDGE_DATABASE_URL
 export BUNDLE_PATH="$consumer/bundle" BUNDLE_USER_HOME="$consumer/bundler" BUNDLE_IGNORE_CONFIG=1
 export BUNDLE_DISABLE_SHARED_GEMS=true
 cat > Gemfile <<GEMS
@@ -48,9 +35,21 @@ gem "pglpg", "0.5.0"
 gem "pglpg-statements", "0.1.0"
 gem "pglpg-knowledge", "$version"
 GEMS
-bundle install "$@"
+bundle install --retry 3
 cmp "$archive" "vendor/cache/$(basename "$archive")"
-PGHOST="$consumer/no-database" bundle exec ruby - "$version" <<'RUBY'
+ruby -rdigest - <<'RUBY'
+{
+  "pglpg-0.5.0" => "bd8cbb8dc802843a75d14ff0edf815ec8c7369770e58e166a681cbf22b4419bb",
+  "pglpg-statements-0.1.0" => "aa4487bbfb5623ab2bd116883cf6d2d30f210d3ef781ef7d04ceddadb0cea782"
+}.each do |name, expected|
+  actual = Digest::SHA256.file("vendor/cache/#{name}.gem").hexdigest
+  abort "unexpected registry archive for #{name}" unless actual == expected
+  puts "Verified #{name} from RubyGems, SHA-256 #{actual}"
+end
+RUBY
+PGHOST="$consumer/no-database" bundle exec ruby - "$version" "$build_ruby" <<'RUBY'
+require "rbconfig"
+abort "consumer switched Ruby interpreters" unless File.identical?(RbConfig.ruby, ARGV.fetch(1))
 require "pglpg-knowledge"
 require "pglpg/knowledge"
 expected = { "pglpg" => "0.5.0", "pglpg-statements" => "0.1.0", "pglpg-knowledge" => ARGV.fetch(0) }
@@ -77,12 +76,8 @@ for name in recording questions queue references citations decisions provenance 
   bundle exec ruby "examples/$name.rb"
 done
 cp -R "$root/spec" .
-# Bundler prunes archives not needed by the runtime-only Gemfile.
-for file in "$root"/vendor/cache/{rspec*,diff-lcs-*}.gem; do
-  if [[ -f "$file" ]]; then cp "$file" vendor/cache/; fi
-done
 echo 'gem "rspec", "~> 3.13"' >> Gemfile
-bundle install "$@"
+bundle install --retry 3
 bundle exec rspec --order random --format progress --format json --out results.json
 ruby -rjson -e '
   summary = JSON.parse(File.read("results.json")).fetch("summary")

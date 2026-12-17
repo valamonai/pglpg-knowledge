@@ -8,9 +8,16 @@ module HistoricalResearch
       subject :Manuscript
       object :Historian
     end
+    property :dated_on do
+      subject :Manuscript
+      datatype :date
+    end
   end
   Graph = PortableHost.graph(:archive, Vocabulary, :Manuscript, :Historian)
   Policy = Pglpg::Knowledge.define(vocabulary: Vocabulary) do
+    single :dated_on do
+      constraint :citation_required, on: :acceptance
+    end
     multiple :written_by do
       constraint :citation_required, on: :acceptance
     end
