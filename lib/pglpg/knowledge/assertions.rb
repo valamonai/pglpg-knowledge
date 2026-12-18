@@ -76,6 +76,26 @@ module Pglpg
         end
       end
 
+      # One source, project, actor and transaction. Retain scalar recording for
+      # custom projections, canonical reuse and more complex statement shapes.
+      def record_many(source_revision:, records:)
+        raise ArgumentError, "expected 1 to 100 records" unless records.is_a?(Array) && records.size.between?(1, 100)
+
+        required = %i[statement mapping fields activity extractor]
+        unless records.all? { |row| row.is_a?(Hash) && row.size == required.size && required.all? { |key| row.key?(key) } }
+          raise ArgumentError, "expected statement, mapping, fields, activity and extractor per record"
+        end
+        revision = token(source_revision)
+        write do |audit|
+          if batchable?(records)
+            source = source!(revision)
+            prepared = records.map { |row| prepare_batch_row(source, **row) }
+            items = insert_batch(source, revision, prepared, audit)
+          end
+          items || records.map { |row| record(**row, source_revision: revision, event_at: nil, observed_through: nil) }
+        end
+      end
+
       def find(id, current: false)
         assertion = lookup(id)
         source = source!(assertion.source_revision)
@@ -152,6 +172,66 @@ module Pglpg
       end
 
       private
+
+      def batchable?(records)
+        @context.respond_to?(:insert_nodes) && @store.is_a?(PostgresAssertions) &&
+          @store.projection.instance_of?(KeyedEdges) &&
+          Statements::GraphStorage.method_defined?(:insert_scalar_batch) &&
+          records.size <= Pglpg.configuration.max_rows && records.all? do |row|
+            statement = row.fetch(:statement)
+            statement.is_a?(Statements::Statement) && statement.qualifiers.empty? && !statement.value.is_a?(Ref)
+          end
+      end
+
+      def prepare_batch_row(source, statement:, fields:, mapping:, activity:, extractor:)
+        raise ArgumentError, "expected source fields" unless fields.is_a?(Array) && fields.any?
+
+        fields = fields.map { |field| token(field) }.freeze
+        mapping, activity, extractor = [mapping, activity, extractor].map { |value| token(value) }
+        validation = @session.validate(statement, stage: :ingestion)
+        raise InvalidStatement, validation unless validation.valid?
+
+        candidate = validation.statement
+        allow_write!(source, candidate, mapping, fields, activity, extractor)
+        [candidate, { mapping:, fields:, activity:, extractor:, event_at: nil, observed_through: nil }]
+      end
+
+      def insert_batch(source, revision, prepared, audit)
+        actor = token(@host.actors.current_id(**@scope))
+        attrs = @store.attributes(**@scope, source:)
+        storage = Statements::GraphStorage.new(domain: @domain, node_attrs: attrs.fetch(:claim, {}),
+                                               edge_attrs: attrs.fetch(:links, {}))
+        begin
+          refs = storage.insert_scalar_batch(@context, prepared.map(&:first), vocabulary: @vocabulary)
+        rescue WriteRejected
+          return nil
+        end
+        items = prepared.each_with_index.map do |(statement, values), i|
+          row, created = @store.append(@partition.merge(values, source_revision: revision, source_id: source.ref.id,
+                                                        claim_id: refs[i].id, actor_id: actor,
+                                                        statement_json: Statements::Codec.dump(statement)))
+          raise AccessDenied unless created && row.source_id == source.ref.id && row.claim_id == refs[i].id &&
+                                    values.all? { |key, value| row.public_send(key) == value }
+
+          item = materialize(row)
+          verify_identity!(item, Statements::Record.new(refs[i], statement))
+          visible!(item.assertion_id)
+          item
+        end
+        @context.trusted_writer.insert_edges(items.map do |item|
+          { type: :ASSERTS, from: item.source, to: item.claim, properties: { assertion_id: item.assertion_id.value.to_i },
+            attrs: attrs.fetch(:assertion, {}) }
+        end)
+        edges = @store.projection.endpoints_many(@context, items.map { |item| item.assertion_id.value.to_i })
+        bound = @vocabulary.for(@context, storage:)
+        items.each do |item|
+          raise AccessDenied unless edges[item.assertion_id.value.to_i] == [item.source, item.claim]
+
+          index(item, bound)
+          audit.call({ action: :assertion_recorded, assertion_id: item.assertion_id }.freeze)
+        end
+        items
+      end
 
       def index(assertion, storage)
         @questions&.sync(assertion, **@scope, domain: @domain) do
