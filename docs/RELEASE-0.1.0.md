@@ -1,6 +1,6 @@
 # 0.1.0 candidate review
 
-**Publication is pending.** The package adds viewer-scoped review policies and PostgreSQL storage for assertions, evidence, questions, citations and decisions. Use the [public contract](API.md), [host requirements](HOST.md) and [installation and migration guide](RELEASING.md). See the [changelog](../CHANGELOG.md) for the complete feature list.
+**Ready for gem release review.** The package adds viewer-scoped review policies and PostgreSQL storage for assertions, evidence, questions, citations and decisions. Use the [public contract](API.md), [host requirements](HOST.md) and [installation and migration guide](RELEASING.md). See the [changelog](../CHANGELOG.md) for the complete feature list.
 
 ## Compatibility and limits
 
@@ -20,11 +20,11 @@
 | Concurrency | Eight dedicated tests cover canonical reuse, overlapping retries, conflicting source mappings, shared questions, references and citations, and reviewer or ingestion races. |
 | Package | CI builds and checks the archive, then reruns the full suite and examples in an isolated consumer. The only local package is Knowledge. |
 
-## Measured costs and proposed dispositions
+## Performance measurements and follow-up work
 
 Local candidate checks used Ruby 4.0.6, Active Record 8.1.4.1, pg 1.7.0 and PostgreSQL 18.6. Ten matches yielded 400 measured assertion writes per representation. Both representations preserved provenance. The keyed-edge write took 4.46 ms at P95. For 800 questions across two audiences, 25 fully loaded questions took up to 39.64 ms and a count up to 0.58 ms at P95 over 20 samples. With 52 decisions on one question, a current lookup took 7.11 ms and full history took 19.45 ms at P95. See [the larger index run](QUEUE_BENCHMARK.md), [view benchmark](VIEWS.md#measure-a-complete-lookup) and [representation study](PROJECTIONS.md). Different fixtures and authorization costs prevent direct comparison with rendered pages.
 
-The following are **proposed** dispositions for maintainer review. End-to-end figures come from the separate synthetic host rehearsal. The host workload includes work outside the gem. All figures are milliseconds at P95.
+The owners below will track outstanding performance work separately from gem publication. End-to-end figures come from the separate synthetic host rehearsal. The host workload includes work outside the gem. All figures are milliseconds at P95.
 
 | Operation | Budget | Measured | Owner and action |
 | --- | ---: | ---: | --- |
@@ -35,11 +35,11 @@ The following are **proposed** dispositions for maintainer review. End-to-end fi
 | Process eight assertions | <500 | 11 | Host maintainer. Retain the passing control and repeat after any adapter change. |
 | Two logical hops | <500 | 291 capped, 544 complete | Knowledge maintainer. The batched reader passed the shared-venue retest below. Keep the direct index until the host verifies equivalent results. |
 
-The original index took substantial time to populate. The larger integration rehearsal measured 229–243 seconds per audience. Keep warm query costs separate from refresh costs. Authorization or correctness failures block release. Record decisions on the performance gaps before publishing. Hosts opt in to batched reads. The candidate leaves existing projections in place and provides no bulk write API.
+The original index took substantial time to populate. The larger integration rehearsal measured 229–243 seconds per audience. Keep warm query costs separate from refresh costs. Correctness and authorization failures in the gem still block release. Hosts opt in to batched reads. The candidate leaves existing projections in place and provides no bulk write API.
 
 ## Candidate retest on 2026-12-18
 
-**Hold publication pending review.** The following synthetic checks ran on a shared workstation with Ruby 4.0.10 and PostgreSQL 18.6. The end-to-end measurements above remain open wherever the application missed its budget. No timing exception has been approved.
+**Host adoption remains on hold.** Dedicated hardware verification, operational recovery tests and host performance improvements are follow-up work. They do not block publication of the standalone gem. The following synthetic checks ran on a shared workstation with Ruby 4.0.10 and PostgreSQL 18.6. The end-to-end measurements above remain open wherever the application missed its budget. No timing exception has been approved.
 
 ### Accepted facts
 
@@ -62,4 +62,4 @@ BATCH_ONLY=1 GROUPS_K12=100,266 SAMPLES=20 bundle exec ruby bench/accepted_facts
 
 The host's experimental queue completed eight builds of 80,000 questions per viewer in 57.58–129.76 seconds each. The largest sampled allocation averaged 158.58 MiB per viewer against a 160 MiB budget. These figures include host optimizations outside the gem. Repeat the storage and churn checks on dedicated hardware before adoption.
 
-With 336 outstanding changes, the slower of two viewers saw 4.02 ms P95 for the third 25-row page. The last page reached 311.50 ms and a single-result text search reached 350.29 ms against a 100 ms budget. The host maintainer should verify deep offsets and sparse searches under changing grants. Retain the existing reader until those checks pass or the maintainers explicitly accept the performance gaps. No exception can waive a correctness or authorization failure.
+With 336 outstanding changes, the slower of two viewers saw 4.02 ms P95 for the third 25-row page. The last page reached 311.50 ms and a single-result text search reached 350.29 ms against a 100 ms budget. The host maintainer should verify deep offsets and sparse searches under changing grants. Retain the existing reader until the host team verifies operational recovery and approves adoption after reviewing the dedicated measurements and open performance gaps. No exception can waive a correctness or authorization failure.

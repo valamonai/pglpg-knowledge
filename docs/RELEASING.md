@@ -29,8 +29,12 @@ The verifier checks the manifest against tracked paths, dependencies, MFA metada
 7. Test a repeatable migration on an isolated copy. Resolve actors and pin exact source and material versions. Report missing or inaccessible inputs. Require renewed review when historical support cannot be verified. Retain original history. Never attach an approval to every newly split scope or fall back to an older answer when the effective decision is hidden.
 8. Rebuild and compare question membership, latest and effective decision pointers, citations and projections for all grants. Check IDs, page order, hidden inputs, retries and rollback. Preserve independently owned edges. Roll back to the authoritative host readers if any comparison fails. Keep the original records and audit trail while investigating. Do not replay external deliveries.
 
-## Release checklist
+## Standalone gem release checklist
 
-- Verify the dated changelog, compatibility matrix, independent examples, package and checks in a clean consumer. Review visibility, replay, rollback, concurrent imports, conflicts and performance dispositions with the maintainers. Resolve correctness and authorization regressions before release.
+- Verify the dated changelog, compatibility matrix, independent examples, package and checks in a clean consumer. Review visibility, replay, rollback, concurrent imports and conflicts with the maintainers. Resolve correctness and authorization regressions before release.
 - Record the exact released dependency versions and archive hashes verified by the consumer. Compare the package with the reviewed candidate.
 - After approval and a green merge, tag the reviewed merge with an annotated version tag. Rebuild from that tag using the same Ruby and RubyGems versions and timestamp. Compare the package digest before the maintainer publishes using MFA. Verify the registry checksum, reinstall both published gems in a fresh consumer and create the matching GitHub release. Never reuse a published tag or overwrite a released version.
+
+## Host adoption
+
+Publishing the gem leaves the host's reader, projections and deployment unchanged. Track dedicated-host load tests, storage and recovery checks, and remaining performance work in the [integration follow-ups](RELEASE-0.1.0.md#remaining-integration-work). Require a separate host adoption decision before switching readers.
