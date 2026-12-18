@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0 (2026-12-18)
+
+Add `Session#record_many` for recording multiple assertions from one source revision. Requires pglpg 0.6.x and pglpg-statements 0.2.x. No schema migration is required.
+
 ## 0.1.0 (2026-12-18)
 
 First release candidate for Ruby 4.0+, pglpg 0.5.x and pglpg-statements 0.1.x. PostgreSQL adapters require PostgreSQL 18+. Review [installation and migration](docs/RELEASING.md) before adopting the candidate.

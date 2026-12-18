@@ -16,6 +16,6 @@ Gem::Specification.new do |spec|
   spec.metadata["rubygems_mfa_required"] = "true"
   spec.files = Dir["lib/**/*.rb", "examples/**/*.rb", "README.md", "CHANGELOG.md", "LICENSE", "docs/*.md"]
   spec.require_paths = ["lib"]
-  spec.add_dependency "pglpg", "~> 0.5.0"
-  spec.add_dependency "pglpg-statements", "~> 0.1.0"
+  spec.add_dependency "pglpg", "~> 0.6.0"
+  spec.add_dependency "pglpg-statements", "~> 0.2.0"
 end

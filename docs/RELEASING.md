@@ -14,7 +14,7 @@ PGLPG_KNOWLEDGE_DATABASE_URL=postgresql:///knowledge_test bundle exec rspec --or
 PGLPG_KNOWLEDGE_DATABASE_URL=postgresql:///knowledge_consumer_test script/check-package
 ```
 
-The source checkout uses the gemspec's supported dependency ranges. The isolated consumer starts with only the freshly built Knowledge gem. It fetches pglpg 0.5.0 and [pglpg-statements 0.1.0](https://rubygems.org/gems/pglpg-statements/versions/0.1.0) from RubyGems and checks their SHA-256 digests against the reviewed releases. When raising a minimum version, review the release tag and registry digest together and update the consumer pins and hashes.
+The source checkout uses the gemspec's supported dependency ranges. The isolated consumer starts with only the freshly built Knowledge gem. It fetches pglpg 0.6.0 and [pglpg-statements 0.2.0](https://rubygems.org/gems/pglpg-statements/versions/0.2.0) from RubyGems and checks their SHA-256 digests against the reviewed releases. When raising a minimum version, review the release tag and registry digest together and update the consumer pins and hashes.
 
 The verifier checks the manifest against tracked paths, dependencies, MFA metadata and the package checksum. It keeps the same Ruby interpreter, requires both entry points, runs the installed examples without Rails, installs RSpec separately and runs the copied suite against the installed library and examples. An empty or pending suite fails the check. The outputs in `pkg/` include the archive, SHA-256 file and installed test report.
 
