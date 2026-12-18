@@ -42,6 +42,12 @@ A single-choice property may have competing candidates. Its policy describes how
 
 See [recording assertions](docs/ASSERTIONS.md), the [public contract](docs/API.md), [review policies](docs/POLICIES.md), [host responsibilities](docs/HOST.md) and [changelog](CHANGELOG.md).
 
+## Recording a batch
+
+`session.record_many(source_revision: revision, records: rows)` records 1–100 assertions for the same source, actor and project in one transaction. Each row supplies `statement`, `mapping`, `fields`, `activity` and `extractor`. Use distinct mapping slots for different facts. The returned assertions follow input order. Use `record` for individual event times.
+
+With compatible batch APIs in both dependencies and the standard keyed projection, new unqualified scalar statements share graph inserts and verification queries. Existing canonical identities, qualifiers, references and custom projections use ordinary recording inside the transaction. Hosts must authorize every mapping and each assertion ID and keep audit writes inside that transaction.
+
 ## Installing and evaluating 0.1.0
 
 The package targets Ruby 4.0+, pglpg 0.5.x, pglpg-statements 0.1.x and PostgreSQL 18+ for persistence. Rails is optional. The [release review](docs/RELEASE-0.1.0.md) lists checks still required before publication. For a local candidate use the [clean installation procedure](docs/RELEASING.md).

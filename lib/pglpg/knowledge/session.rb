@@ -49,6 +49,10 @@ module Pglpg
         assertions.record(statement:, source_revision:, fields:, mapping:, activity:, extractor:, event_at:, observed_through:)
       end
 
+      def record_many(source_revision:, records:)
+        assertions.record_many(source_revision:, records:)
+      end
+
       def assertion(id) = assertions.find(id)
       def current_claim(id) = assertions.find(id, current: true)
       def reproject(id) = assertions.reproject(id)
