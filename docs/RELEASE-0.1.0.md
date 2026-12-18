@@ -33,6 +33,33 @@ The following are **proposed** dispositions for maintainer review. End-to-end fi
 | Pending count | <100 | 2143 host, 27–29 indexed | Host maintainer. Validate permission invalidation and refresh costs before adopting the index. |
 | Accept / replace | <300 each | 527 / 464 | Host maintainer. Profile the locked submission and citation checks before changing the transaction. |
 | Process eight assertions | <500 | 11 | Host maintainer. Retain the passing control and repeat after any adapter change. |
-| Two logical hops | <500 | 291 capped, 544 complete | Knowledge maintainer. Preserve the direct index. Batch multi-subject reads and verify the uncapped workload separately. |
+| Two logical hops | <500 | 291 capped, 544 complete | Knowledge maintainer. The batched reader passed the shared-venue retest below. Keep the direct index until the host verifies equivalent results. |
 
-The index takes substantial time to populate. The larger integration rehearsal measured 229–243 seconds per audience. Keep warm query costs separate from refresh costs. Authorization or correctness failures block release. Record decisions on the performance gaps before publishing. The candidate adds no automatic cutover, projection removal or bulk API.
+The original index took substantial time to populate. The larger integration rehearsal measured 229–243 seconds per audience. Keep warm query costs separate from refresh costs. Authorization or correctness failures block release. Record decisions on the performance gaps before publishing. Hosts opt in to batched reads. The candidate leaves existing projections in place and provides no bulk write API.
+
+## Candidate retest on 2026-12-18
+
+**Hold publication pending review.** The following synthetic checks ran on a shared workstation with Ruby 4.0.10 and PostgreSQL 18.6. The end-to-end measurements above remain open wherever the application missed its budget. No timing exception has been approved.
+
+### Accepted facts
+
+The [batched reader](ACCEPTED_FACTS.md) followed two logical hops through a shared venue. Each case ran 20 times. The benchmark checks the ordered visible matches and overflow flag. The 500-result ceiling exceeded every group size, so those columns include every visible match.
+
+| Group | Access | Visible matches | First 49, P95 ms | Complete, P95 ms |
+| ---: | --- | ---: | ---: | ---: |
+| 100 | Full | 100 | 88.49 | 91.40 |
+| 100 | Restricted | 80 | 71.96 | 75.39 |
+| 266 | Full | 266 | 109.09 | 234.89 |
+| 266 | Restricted | 213 | 106.81 | 192.15 |
+
+To repeat the trial, set `PGLPG_KNOWLEDGE_BENCH_DATABASE_URL` to a disposable benchmark database and run the following from the checkout.
+
+```sh
+BATCH_ONLY=1 GROUPS_K12=100,266 SAMPLES=20 bundle exec ruby bench/accepted_facts.rb
+```
+
+### Remaining integration work
+
+The host's experimental queue completed eight builds of 80,000 questions per viewer in 57.58–129.76 seconds each. The largest sampled allocation averaged 158.58 MiB per viewer against a 160 MiB budget. These figures include host optimizations outside the gem. Repeat the storage and churn checks on dedicated hardware before adoption.
+
+With 336 outstanding changes, the slower of two viewers saw 4.02 ms P95 for the third 25-row page. The last page reached 311.50 ms and a single-result text search reached 350.29 ms against a 100 ms budget. The host maintainer should verify deep offsets and sparse searches under changing grants. Retain the existing reader until those checks pass or the maintainers explicitly accept the performance gaps. No exception can waive a correctness or authorization failure.
