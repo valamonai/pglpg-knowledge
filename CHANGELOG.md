@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (2026-12-17)
+## 0.1.0 (2026-12-18)
 
 First release candidate for Ruby 4.0+, pglpg 0.5.x and pglpg-statements 0.1.x. PostgreSQL adapters require PostgreSQL 18+. Review [installation and migration](docs/RELEASING.md) before adopting the candidate.
 
