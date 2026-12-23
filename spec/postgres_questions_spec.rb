@@ -264,7 +264,14 @@ RSpec.describe Pglpg::Knowledge::PostgresQuestions do
   it "issues a bounded number of graph reads for matching reports and batches the source and grant lookups" do
     record
     statements = []
-    counter = ->(*args) { statements << args.last[:sql] if args.last[:sql].start_with?("SELECT") }
+    # Notifications also include schema discovery and work from other connections.
+    connection = db.lease_connection
+    counter = lambda do |*args|
+      payload = args.last
+      next unless payload[:connection].equal?(connection) && payload[:name] != "SCHEMA"
+
+      statements << payload[:sql] if payload[:sql].start_with?("SELECT")
+    end
     measure = lambda do
       statements.clear
       db.uncached do
@@ -274,6 +281,7 @@ RSpec.describe Pglpg::Knowledge::PostgresQuestions do
     end
     reader.questions.to_a
     baseline = measure.call
+    expect(baseline).to be_positive
     5.times { |i| publish_card("extra-#{i}", count(5)) }
     expect(host).to receive(:fetch_many).once.and_call_original
     expect(host).to receive(:allowed_ids).with(hash_including(kind: :assertions)).once.and_call_original
