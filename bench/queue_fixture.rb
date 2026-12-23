@@ -51,6 +51,11 @@ module QueueFixture
 
   def self.load(db, n)
     QueueExample.create!
+    # KeyedEdges#endpoints_many filters a numeric array. The single-edge
+    # JSONB key does not cover that expression. Keep type as a leading
+    # column so ANALYZE gathers expression statistics across all edges.
+    db.add_index :score_edges, "type, ((properties ->> 'assertion_id')::numeric)",
+                 name: :score_edges_assertion_batch
     claims(db, n)
     db.execute(<<~SQL)
       INSERT INTO score_nodes(key_label, labels)
