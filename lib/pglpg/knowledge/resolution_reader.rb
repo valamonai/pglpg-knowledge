@@ -120,7 +120,7 @@ module Pglpg
         return unless question
 
         citations = @citations.for_inputs(batch.questions, batch.sources)
-        records = visible(row, pointer_ids(row), current: current_inputs(question), evidence: citations.index_by(&:id))
+        records = current_records(row, question, citations)
         latest, effective = pointers(question, row, records)
         question = apply(question, latest, effective)
         question = @citations.with_counts([question], items: citations).first
@@ -172,6 +172,13 @@ module Pglpg
         [row.latest_resolution_id, row.effective_acceptance_id].compact.uniq
       end
 
+      def current_records(row, question, citations)
+        ids = pointer_ids(row)
+        return {} if ids.empty?
+
+        visible(row, ids, current: current_inputs(question), evidence: citations.index_by(&:id))
+      end
+
       def pointers(question, row, records = nil)
         ids = pointer_ids(row)
         return [nil, nil] if ids.empty?
@@ -195,7 +202,8 @@ module Pglpg
         decision = ResolutionSnapshot.new(latest.considered.values.uniq, effective ? effective.claims : [])
         result = QuestionReview.apply(question, decision)
         challenged = question.candidates.any? do |candidate|
-          decision.accepted.include?(candidate.claim) && (candidate.refutation_ids - latest.assertion_ids).any?
+          decision.accepted.include?(candidate.claim) &&
+            candidate.refutation_ids.any? { |id| !latest.considered.key?(id) }
         end
         challenged ? result.with(state: :pending) : result
       end
@@ -247,9 +255,11 @@ module Pglpg
         current = current_inputs(question) if question
         events = []
         each_visible_event(row.id => ids) { |event| events << event }
+        claims_by_node = {}
         grouped = events.group_by do |event|
           event.inputs.to_h do |key, node, _|
-            [AssertionId.new(key), @context.graph.ref(:node, node)]
+            claim = claims_by_node.fetch(node) { claims_by_node[node] = @context.graph.ref(:node, node) }
+            [AssertionId.new(key), claim]
           end
         end
 
@@ -305,14 +315,16 @@ module Pglpg
         inputs = event.inputs
         ids = event.ids
         considered = {}
-        claims = []
+        accepted_by_node = {}
+        claims_by_node = {}
+        historical = {}
         inputs.each do |assertion_id, claim_id, accepted|
           id = AssertionId.new(assertion_id)
-          claim = @context.graph.ref(:node, claim_id)
+          claim = claims_by_node.fetch(claim_id) { claims_by_node[claim_id] = @context.graph.ref(:node, claim_id) }
           considered[id] = claim
-          claims << claim if accepted
+          historical[id] = claim unless current[id] == claim
+          accepted_by_node[claim_id] = claim if accepted
         end
-        historical = considered.reject { |key, claim| current[key] == claim }
         # Current inputs already passed the host's provenance and question
         # scope checks. Apply the same checks to any pinned inputs left over.
         unless historical.empty?
@@ -320,12 +332,13 @@ module Pglpg
           return unless pairs && recorded_question(question_row, pairs)
         end
 
-        claims = claims.uniq.freeze
+        claims = accepted_by_node.values.freeze
         missing = ids.reject { |id| evidence.key?(id) }
         evidence = evidence.merge(@citations.for_history(missing).index_by(&:id)) unless missing.empty?
         citations = ids.filter_map { |id| evidence[id] }
         return unless citations.size == ids.size && citations.all? do |citation|
-          citation.question_id == question_id && considered.key?(citation.supplied_by) && considered.value?(citation.claim)
+          citation.question_id == question_id && considered.key?(citation.supplied_by) &&
+            claims_by_node[citation.claim.id] == citation.claim
         end
 
         ref = event.projection(claims, citations)

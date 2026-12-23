@@ -170,10 +170,14 @@ module Pglpg
         selected = ids.map { |id| available.fetch(id) { raise AccessDenied } }.freeze
         candidates = current.question.candidates.to_h { |item| [item.claim, item.statement] }
         statements = claims.map { |claim| candidates.fetch(claim) { raise AccessDenied } }
+        if current.is_a?(Review) && !statements.empty?
+          builder = @registry.vocabulary.for(@context)
+          supports = review_support(selected, candidates)
+        end
         statements.each do |statement|
           others = statements - [statement]
-          result = if current.is_a?(Review)
-                     validate_review_selection(statement, others, selected, candidates)
+          result = if builder
+                     Validator.new(@registry, builder, :acceptance).validate(statement, accepted: others, &supports)
                    else
                      @session.validate(statement, stage: :acceptance, accepted: others, citation_ids: ids)
                    end
@@ -182,16 +186,17 @@ module Pglpg
         selected
       end
 
-      def validate_review_selection(statement, others, citations, candidates)
+      def review_support(citations, candidates)
         # The locked review already verified all supplying assertions, references
         # and citation projections. The second snapshot checks them again after policy.
         vocabulary = @registry.vocabulary
-        builder = vocabulary.for(@context)
-        Validator.new(@registry, builder, :acceptance).validate(statement, accepted: others) do |input|
-          key = vocabulary.identity_key(input, domain: @domain)
-          citations.any? do |citation|
-            citation.stance == :supports && vocabulary.identity_key(candidates.fetch(citation.claim), domain: @domain) == key
+        supported_keys = nil
+        lambda do |input|
+          supported_keys ||= begin
+            claims = citations.filter_map { |citation| citation.claim if citation.stance == :supports }
+            claims.uniq.to_set { |claim| vocabulary.identity_key(candidates.fetch(claim), domain: @domain) }
           end
+          supported_keys.include?(vocabulary.identity_key(input, domain: @domain))
         end
       end
     end
