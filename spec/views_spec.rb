@@ -56,6 +56,25 @@ RSpec.describe Pglpg::Knowledge::Views do
     end
   end
 
+  it "gets the same lock suppliers and exact graph paths in a fully visible private graph" do
+    replacement
+    klass = Class.new(Pglpg::Context) do
+      include Pglpg::Knowledge::ScopedReads
+      def unfiltered_knowledge_graph? = viewer.writer
+    end
+    writer = klass.new(ViewExample::Graph, context.viewer)
+    expected = session.review_with_history(id)
+    writer.with_scoped_reads do
+      scoped = library.bind(writer, registry: ViewExample::Review)
+      expect(scoped.review_with_history(id)).to eq(expected)
+      inputs = scoped.review_lock_inputs(id)
+      expect(inputs.current_ids).to match_array(expected.assertions.keys)
+      expect(inputs.assertions).to eq(expected.assertions)
+      restrict(:citations, correction.id)
+      expect(scoped.review(id).latest).to be_nil
+    end
+  end
+
   def compare_latest
     review = session.review(id)
     current = venues.reviews.fetch(0)

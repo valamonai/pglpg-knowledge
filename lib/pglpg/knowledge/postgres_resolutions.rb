@@ -132,13 +132,7 @@ module Pglpg
       def append(question:, claims:, evidence:, **attrs)
         position = @rows.where(question_id: question.id.value).maximum(:position).to_i + 1
         id = SecureRandom.uuid
-        inputs = question.candidates.flat_map do |candidate|
-          candidate.observation_ids.map do |assertion_id|
-            { resolution_id: id, assertion_id: assertion_id.value.to_i, claim_id: candidate.claim.id,
-              accepted: claims.include?(candidate.claim) && !candidate.refutation_ids.include?(assertion_id) }
-          end
-        end
-        @considered.insert_all!(inputs)
+        insert_considered(id, question.candidates, claims)
         @selections.insert_all!(evidence.map.with_index do |item, position|
           { resolution_id: id, citation_id: item.citation_id.value, position:, excerpt: item.excerpt }
         end)
@@ -149,6 +143,38 @@ module Pglpg
 
       # Determine both pointers in event order before applying any viewer
       # filter. The position also breaks ties at a common decision timestamp.
+      # The columns are fixed by create_tables!. Expand each candidate's
+      # ordered IDs in PostgreSQL, without allocating one Rails insert per
+      # observation. Keep the entire considered set in a single statement.
+      def insert_considered(id, candidates, claims)
+        db = @considered.lease_connection
+        ids, nodes, flags = [], [], []
+        candidates.each do |candidate|
+          selected = claims.include?(candidate.claim)
+          excluded = candidate.refutation_ids.to_set
+          node = Integer(candidate.claim.id)
+          candidate.observation_ids.each do |key|
+            ids << Integer(key.value, 10)
+            nodes << node
+            flags << (selected && !excluded.include?(key))
+          end
+        end
+        return if ids.empty?
+
+        db.execute(<<~SQL)
+          INSERT INTO #{db.quote_table_name(@considered.table_name)} (resolution_id, assertion_id, claim_id, accepted)
+          SELECT #{db.quote(id)}::uuid, input.*
+          FROM unnest(ARRAY[#{ids.join(",")}]::bigint[], ARRAY[#{nodes.join(",")}]::bigint[],
+                      ARRAY[#{flags.join(",")}]::boolean[]) AS input
+        SQL
+      end
+      private :insert_considered
+
+      def covered_history?(id, keys)
+        events = @rows.where(question_id: id).select(:id)
+        !@considered.where(resolution_id: events).where.not(assertion_id: keys.map { |key| key.value.to_i }).exists?
+      end
+
       def timeline(question_ids, through:)
         rows = @rows.where(question_id: question_ids)
         rows = rows.where(created_at: ..through) if through

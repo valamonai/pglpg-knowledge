@@ -99,3 +99,42 @@ A permissions adapter can implement `with_assertion_read(**scope) { ... }`
 to batch source and entity checks during one verification phase. Yield once
 and discard temporary lookups in an ensure block, even on failure. Never
 share those lookups across policy callbacks, users or write phases.
+
+For repeated single-question lookups, a host can pass a
+`PostgresQuestions::ReviewInputs.new { |row| ... }` instance as
+`review_inputs:`. Keep the instance local to the host's authorized read path.
+Return an immutable version that changes with every dependency of the question's
+eligible assertions and provenance, including membership, source revision,
+visibility and policy. Return `nil` whenever the host cannot verify that version.
+The cache reuses verified inputs for the same graph, viewer, temporal scope,
+project, domain, registry and question identity. Each read uses its current
+question row and builds its own decisions, review tokens and citations.
+
+A host that sets a transaction-local PostgreSQL statement timeout can include
+`Pglpg::Knowledge::ScopedReads` in a `Pglpg::Context` subclass. Call
+`context.with_scoped_reads { ... }` inside the open graph transaction to run
+ordinary compiled reads for that context under one savepoint. Handle
+`Pglpg::QueryTimeout` outside the block so the savepoint can roll back first.
+Reads with explicit timeout options, reads with other contexts and reads outside
+the block use the core reader's timeout and savepoint behavior.
+
+Only a trusted writer with unrestricted access to a private, non-temporal
+graph may also implement `unfiltered_knowledge_graph?` returning true.
+This enables direct PostgreSQL endpoint reads for references, citations
+and decisions inside the scope. Leave this off for any filtered graph.
+The host still authorizes each supplied assertion, material and citation.
+A permissions adapter implementing `visible_materials(ids:, **scope)` must
+apply the full materials policy and return authorized records keyed by ID.
+
+Use `session.review_lock_inputs(id)` for lock discovery. It includes visible
+historical suppliers when a previous decision considered other assertions.
+After locking, fetch the review again. A callable `token:` on `resolve` can
+compare the locked review and observations to an earlier review after adding
+citations. A three-argument callable also receives visible history. Reject
+unexpected changes before returning the current token. The resolver checks
+the token again after policy callbacks and before writing.
+
+`QueueSnapshot#refresh` requires a complete set of affected question IDs and
+the same audience and starting revision. Rebuild or use live reads when the
+host cannot enumerate every dependency change. The supplied block classifies
+each newly authorized question, including those previously absent.

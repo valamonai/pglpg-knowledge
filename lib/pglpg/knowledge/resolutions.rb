@@ -24,7 +24,20 @@ module Pglpg
           citation_ids = selection(evidence.map(&:citation_id), CitationId)
         end
         write(question_id) do |row, audit|
-          current = check_snapshot!(row, token)
+          if token.respond_to?(:call)
+            current = snapshot(row) do |review, batch|
+              callback_args = [review, observations_for(review.question, batch.sources)]
+              arity = token.respond_to?(:arity) ? token.arity : token.method(:call).arity
+              if arity == 3
+                reader = ViewReader.new(@session, @host, @domain, @scope, @assertions, @citations, @registry)
+                callback_args << reader.history_for(row, batch:, review:)
+              end
+              token = token.call(*callback_args)
+            end
+            check_review!(row, current, token)
+          else
+            current = check_snapshot!(row, token)
+          end
           question = current.question
           selected = validate!(current, action, claims, citation_ids, reason)
           args = { question:, action:, claims:, citations: selected }.freeze
@@ -60,7 +73,7 @@ module Pglpg
                            action: action.to_s, actor_id: author, actor_node_id: actor.ref.id,
                            project_key: @project.to_s, reason:)
         @store.project(id, **@scope, **args, actor:)
-        result = visible(row, [id])[id] or raise AccessDenied
+        result = visible_record(row, id, evidence, retirement:) or raise AccessDenied
         effective = @store.next_acceptance(row.effective_acceptance_id, action, id)
         row.update!(latest_resolution_id: id, effective_acceptance_id: effective)
         event = { action: :resolution_recorded, resolution_id: result.id, question_id: result.question_id }
@@ -69,6 +82,17 @@ module Pglpg
         raise AdapterError, "retirement audit was not acknowledged" if retirement && acknowledged != true
 
         result
+      end
+
+      def visible_record(row, id, evidence, retirement:)
+        return visible(row, [id])[id] if retirement
+
+        batch = load_current([row])
+        question = batch.questions[row.id]
+        return visible(row, [id])[id] unless question
+
+        citations = @citations.for_inputs(batch.questions, batch.sources, ids: evidence.map(&:citation_id))
+        visible(row, [id], current: current_inputs(question), evidence: citations.index_by(&:id))[id]
       end
 
       def write(id)
@@ -93,7 +117,12 @@ module Pglpg
       end
 
       def check_snapshot!(row, token)
-        current = snapshot(row) or raise AccessDenied
+        check_review!(row, snapshot(row), token)
+      end
+
+      def check_review!(row, current, token)
+        raise AccessDenied unless current
+
         verify_token!(current, token)
 
         expected = [row.latest_resolution_id, row.effective_acceptance_id]

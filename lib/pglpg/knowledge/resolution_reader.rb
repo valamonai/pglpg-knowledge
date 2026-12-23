@@ -69,10 +69,7 @@ module Pglpg
           row = @host.questions.review_row(id, context: @context, domain: @domain)
           next [] unless row
 
-          verified = {}
-          visible(row, @store.ids(id)) do |event|
-            recorded_inputs(row, event, verified)&.first
-          end.values
+          recorded(row, @store.ids(id)) { |decision, *_| decision }.values
         end
       end
 
@@ -128,7 +125,16 @@ module Pglpg
         question = apply(question, latest, effective)
         question = @citations.with_counts([question], items: citations).first
         token = signature(row, question, citations, latest, effective)
-        Review.new(question, citations, latest, effective, token)
+        review = Review.new(question, citations, latest, effective, token)
+        yield review, batch if block_given?
+        review
+      end
+
+      def observations_for(question, sources)
+        question.candidates.each_with_object({}) do |candidate, inputs|
+          record = Statements::Record.new(candidate.claim, candidate.statement)
+          candidate.observation_ids.each { |key| inputs[key] = [sources.fetch(key), record].freeze }
+        end.freeze
       end
 
       def actor_id
@@ -236,19 +242,53 @@ module Pglpg
         @host.questions.recorded_question(row, pairs, **@scope, domain: @domain, registry: @registry)
       end
 
-      def recorded_inputs(row, event, verified)
-        considered = event.inputs.to_h do |key, node, _|
-          [AssertionId.new(key), @context.graph.ref(:node, node)]
+      def recorded(row, ids, batch: nil, citations: nil)
+        question = batch&.questions&.fetch(row.id, nil)
+        current = current_inputs(question) if question
+        events = []
+        each_visible_event(row.id => ids) { |event| events << event }
+        grouped = events.group_by do |event|
+          event.inputs.to_h do |key, node, _|
+            [AssertionId.new(key), @context.graph.ref(:node, node)]
+          end
         end
-        input = verified.fetch(considered) { verified[considered] = recorded_scope(row, considered) }
-        return unless input
 
-        question, sources = input
-        citations = @citations.for_inputs({ row.id => question }, sources, ids: event.ids)
-        return unless citations.size == event.ids.size
+        verified = {}
+        grouped.each do |considered, group|
+          reuse = considered == current && canonical_candidates?(question)
+          pinned, sources = reuse ? [question, batch.sources] : recorded_scope(row, considered)
+          next unless pinned
 
-        decision = materialize(row, event, current: considered, evidence: citations.index_by(&:id))
-        [decision, question, sources, citations] if decision
+          selected_ids = group.flat_map(&:ids).uniq
+          items = if reuse && citations
+                    ids = selected_ids.to_set
+                    citations.select { |item| ids.include?(item.id) }
+                  else
+                    @citations.for_inputs({ row.id => pinned }, sources, ids: selected_ids)
+                  end
+          evidence = items.index_by(&:id)
+          group.each do |event|
+            ids = event.ids.to_set
+            next unless ids.all? { |id| evidence.key?(id) }
+
+            decision = materialize(row, event, current: considered, evidence:)
+            next unless decision
+
+            verified[event.row.id] = yield(decision, pinned, sources, items.select { |item| ids.include?(item.id) })
+          end
+        end
+        # Grouping input verification must preserve the visible event order.
+        events.each_with_object({}) do |event, results|
+          key = event.row.id
+          results[key] = verified.fetch(key) if verified.key?(key)
+        end
+      end
+
+      def canonical_candidates?(question)
+        refs = question.candidates.map(&:claim)
+        storage = Statements::GraphStorage.new(domain: @domain)
+        records = storage.find_canonical_many(@context, refs, vocabulary: @registry.vocabulary)
+        question.candidates.all? { |candidate| records[candidate.claim]&.statement == candidate.statement }
       end
 
       def recorded_scope(row, considered)

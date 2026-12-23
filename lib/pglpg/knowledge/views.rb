@@ -12,6 +12,7 @@ module Pglpg
       def entity? = value.is_a?(Ref)
     end
     ReviewView = Data.define(:question, :candidates, :conflicts, :latest, :effective, :accepted)
+    ReviewLockInputs = Data.define(:current_ids, :assertions)
     QuestionObservations = Data.define(:question, :assertions)
     ReviewWithHistory = Data.define(:review, :view, :history, :assertions)
     DecisionView = Data.define(:decision, :effective, :candidates, :accepted)

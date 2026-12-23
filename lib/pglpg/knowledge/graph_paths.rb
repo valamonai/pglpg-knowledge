@@ -6,6 +6,8 @@ module Pglpg
       private
 
       def paths_by_key(context, type, key, ids, edge)
+        return PrivatePaths.targets(context, type, key, ids, [edge]).first if PrivatePaths.enabled?(context)
+
         paths = {}
         # A result limit must never turn ambiguous endpoints into a single match.
         ids.each_slice([500, Pglpg.configuration.max_rows].min) do |batch|

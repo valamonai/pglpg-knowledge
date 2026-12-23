@@ -95,9 +95,12 @@ module Pglpg
       # Missing, ambiguous, misdirected and opposite links all fail closed.
       def projections(context, rows)
         ids = rows.map(&:id)
-        uses, support, contradiction = %i[USES SUPPORTS CONTRADICTS].map do |type|
-          paths_by_key(context, :Citation, :citation_id, ids, type)
-        end
+        kinds = %i[USES SUPPORTS CONTRADICTS]
+        uses, support, contradiction = if PrivatePaths.enabled?(context)
+                                        PrivatePaths.targets(context, :Citation, :citation_id, ids, kinds)
+                                      else
+                                        kinds.map { |type| paths_by_key(context, :Citation, :citation_id, ids, type) }
+                                      end
         rows.each_with_object({}) do |row, result|
           ref, reference = uses[row.id]
           next unless ref
@@ -111,6 +114,11 @@ module Pglpg
       end
 
       def supplies(context, materials)
+        if PrivatePaths.enabled?(context)
+          rows = PrivatePaths.read(context, :MaterialVersion, :version_id, materials.map(&:id).uniq, incoming: [:PROVIDES])
+          return rows.to_set { |_, node, _, source, _| [context.graph.ref(:node, source), context.graph.ref(:node, node)] }
+        end
+
         pairs = Set.new
         size = [500, Pglpg.configuration.max_rows].min
         materials.map(&:id).uniq.each_slice(size) do |ids|

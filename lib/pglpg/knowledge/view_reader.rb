@@ -35,8 +35,45 @@ module Pglpg
           view = current_view(question, row, batch.sources, citations)
           token = signature(row, view.question, citations, view.latest, view.effective)
           review = Review.new(view.question, citations, view.latest, view.effective, token)
-          timeline = history ? decision_views([row], nil, last_only: false) : []
-          ReviewWithHistory.new(review, view, timeline.freeze, observations_for(question, batch.sources))
+          timeline = history ? history_for(row, batch:, review:) : [].freeze
+          ReviewWithHistory.new(review, view, timeline, observations_for(question, batch.sources))
+        end
+      end
+
+      def history_for(row, batch:, review:)
+        timelines = @store.timeline([row.id], through: nil)
+        events = timelines.fetch(row.id, [])
+        if events.one?
+          snapshot = current_history_entry(batch, review, events.first)
+          return [snapshot].freeze if snapshot
+        end
+
+        decision_views([row], nil, last_only: false, batch:, citations: review.citations, timelines:).freeze
+      end
+
+      def review_lock_inputs(id)
+        @store.transaction(@context) do
+          authorize_scope!
+          row = @host.questions.review_row(id, context: @context, domain: @domain)
+          next unless row
+
+          batch = load_current([row])
+          question = batch.questions[row.id]
+          next unless question
+
+          pairs = observations_for(question, batch.sources)
+          unless @store.covered_history?(row.id, pairs.keys)
+            bundle = review_with_history(id, history: true)
+            next unless bundle
+
+            pairs = bundle.assertions.dup
+            question = bundle.review.question
+            missing = bundle.history.flat_map { |snapshot| snapshot.decision.assertion_ids }.uniq - pairs.keys
+            missing.each_slice(500) { |keys| pairs.merge!(@session.assertion_claims(keys)) }
+            pairs.freeze
+          end
+
+          ReviewLockInputs.new(question.candidates.flat_map(&:observation_ids).freeze, pairs)
         end
       end
 
@@ -65,13 +102,6 @@ module Pglpg
       def authorize_scope!
         raise AccessDenied unless @host.permissions.project?(**@scope) == true &&
                                   @host.projects.identity_domain(**@scope) == @domain
-      end
-
-      def observations_for(question, sources)
-        question.candidates.each_with_object({}) do |candidate, inputs|
-          record = Statements::Record.new(candidate.claim, candidate.statement)
-          candidate.observation_ids.each { |key| inputs[key] = [sources.fetch(key), record].freeze }
-        end.freeze
       end
 
       def question_observations(batch)
@@ -118,8 +148,27 @@ module Pglpg
         ReviewView.new(apply(question, latest, effective), candidates, conflicts, latest, effective, facts)
       end
 
-      def decision_views(rows, through, last_only:)
-        timelines = @store.timeline(rows.map(&:id), through:)
+      def current_history_entry(batch, review, event)
+        _, id, action = event
+        decision = review.latest
+        return unless decision&.id&.value == id
+
+        standing = @store.next_acceptance(nil, action.to_sym, id)
+        return unless review.effective&.id&.value == standing
+
+        question = batch.questions.fetch(review.question.id.value)
+        return unless decision.considered == current_inputs(question) && canonical_candidates?(question)
+
+        selected = decision.evidence.map(&:citation)
+        citations = review.citations.select { |item| decision.citation_ids.include?(item.id) }
+        return unless selected.to_set == citations.to_set
+
+        candidates = candidates_for(question, batch.sources, citations)
+        DecisionView.new(decision, review.effective, candidates, facts_for(review.effective, candidates))
+      end
+
+      def decision_views(rows, through, last_only:, batch: nil, citations: nil, timelines: nil)
+        timelines ||= @store.timeline(rows.map(&:id), through:)
         rows.flat_map do |row|
           standing = nil
           events = timelines.fetch(row.id, []).map do |_, key, action|
@@ -131,7 +180,7 @@ module Pglpg
           # Select the global endpoint first. An invisible replacement cannot
           # turn an earlier decision into the answer at the requested time.
           events = events.last(1) if last_only
-          snapshots = recorded_views(row, events.flatten.compact.uniq)
+          snapshots = recorded_views(row, events.flatten.compact.uniq, batch:, citations:)
           events.filter_map do |latest_id, effective_id|
             latest = snapshots[latest_id]
             effective = snapshots[effective_id]
@@ -143,19 +192,11 @@ module Pglpg
         end
       end
 
-      def recorded_views(row, ids)
-        verified = {}
-        visible(row, ids) { |event| pinned(row, event, verified) }
-      end
-
-      # Authorize the original revision and the claim considered then. Live
-      # membership may now point elsewhere, or have disappeared altogether.
-      def pinned(row, event, verified)
-        decision, question, sources, citations = recorded_inputs(row, event, verified)
-        return unless decision
-
-        candidates = candidates_for(question, sources, citations)
-        DecisionView.new(decision, nil, candidates, facts_for(decision, candidates))
+      def recorded_views(row, ids, batch: nil, citations: nil)
+        recorded(row, ids, batch:, citations:) do |decision, question, sources, citations|
+          candidates = candidates_for(question, sources, citations)
+          DecisionView.new(decision, nil, candidates, facts_for(decision, candidates))
+        end
       end
 
       def candidates_for(question, sources, citations)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.3 (2026-12-23)
+
+Refresh affected queue IDs and batch review locks, history and decision inputs. Add opt-in scoped graph reads, verified input reuse and a locked comparison callback. No library schema changes.
+
 ## 0.3.0.pre.2 (2026-12-23)
 
 Batch canonical graph verification, visible review questions, history and assessments within a single read. No schema changes.

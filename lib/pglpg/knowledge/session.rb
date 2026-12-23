@@ -140,6 +140,10 @@ module Pglpg
         review_reader.review_with_history(question_id, history:)
       end
 
+      # Lock discovery only. Never exposes a token or implies that a
+      # previous decision is visible. Includes visible historical suppliers.
+      def review_lock_inputs(question_id) = review_reader.review_lock_inputs(question_id)
+
       def review_questions(question_ids)
         unless question_ids.is_a?(Array) && question_ids.size <= 500 && question_ids.all?(QuestionId)
           raise ArgumentError, "expected up to 500 question IDs"
@@ -157,6 +161,10 @@ module Pglpg
       def resolutions_for(question_id) = resolutions.history(question_id)
       def rebuild_resolutions(question_id) = resolutions.rebuild(question_id)
 
+      # A host that edits citations before submitting may supply a callable
+      # token. It receives the locked review and its observations, with the
+      # decision history as a third argument if the callable declares arity 3.
+      # The host verifies the expected edits before returning the locked token.
       def resolve(question_id:, token:, action:, claims: [], citation_ids: [], evidence: nil, reason: nil)
         resolutions.resolve(question_id:, token:, action:, claims:, citation_ids:, evidence:, reason:)
       end
@@ -282,6 +290,13 @@ module Pglpg
           end
         end.uniq.freeze
         return {} if requested.empty?
+
+        if kind == :materials && @host.permissions.respond_to?(:visible_materials)
+          records = @host.permissions.visible_materials(**@scope, ids: requested)
+          raise AdapterError, "expected materials by ID" unless records.is_a?(Hash)
+
+          return records.slice(*requested)
+        end
 
         allowed = @host.permissions.allowed_ids(**@scope, kind:, ids: requested)
         raise AccessDenied unless allowed.is_a?(Array) && (allowed - requested).empty?

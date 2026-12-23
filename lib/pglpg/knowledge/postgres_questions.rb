@@ -40,7 +40,8 @@ module Pglpg
         end
       end
 
-      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil, queue: nil, facets: nil)
+      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil, queue: nil, facets: nil, review_inputs: nil)
+        @review_inputs = review_inputs
         @questions = questions
         @memberships = memberships
         @contributions = contributions
@@ -91,7 +92,46 @@ module Pglpg
         review_rows(rows, context:, project:, domain:, registry:, assertions:)
       end
 
+      # Share only the undecorated question and its authorized sources. A
+      # decision, token or citation must always come from the current read.
+      # The host provides a fresh version of every eligibility dependency.
+      class ReviewInputs
+        Entry = Data.define(:key, :stamp, :questions, :sources)
+        private_constant :Entry
+
+        def initialize(&version)
+          @version = version
+        end
+
+        def fetch(row, context:, project:, domain:, registry:)
+          key = [context.graph, context.viewer, context.as_of, project, domain, registry, row.id, row.subject_id, row.property_id,
+                 row.scope_version, row.scope_digest, row.scope_canonical]
+          before = @version.call(row)
+          entry = @entry
+          if before && entry&.key == key && entry.stamp == before
+            return ReviewBatch.new(entry.questions, { row.id => row }, entry.sources)
+          end
+
+          @entry = nil
+          batch = yield
+          if before && batch.questions.size == 1 && before == @version.call(row)
+            @entry = Entry.new(key, before, batch.questions.freeze, batch.sources.freeze)
+          end
+          batch
+        end
+      end
+
       def review_rows(rows, context:, project:, domain:, registry:, assertions:)
+        if @review_inputs && rows.one?
+          return @review_inputs.fetch(rows.first, context:, project:, domain:, registry:) do
+            build_review_rows(rows, context:, project:, domain:, registry:, assertions:)
+          end
+        end
+
+        build_review_rows(rows, context:, project:, domain:, registry:, assertions:)
+      end
+
+      def build_review_rows(rows, context:, project:, domain:, registry:, assertions:)
         review = QuestionReview.new(registry, domain, @provenance, nil, context:, project:)
         sources = {}
         items = eligible(rows, assertions, review, context:, project:) do |assertion|
@@ -99,6 +139,8 @@ module Pglpg
         end
         ReviewBatch.new(items.index_by { |item| item.id.value }, rows.index_by(&:id), sources)
       end
+
+      private :build_review_rows
 
       def each_review_row(context:, domain:, &block)
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?

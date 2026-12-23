@@ -39,4 +39,30 @@ RSpec.describe Pglpg::Knowledge::QueueSnapshot do
     expect { described_class.build(session, audience: "reader", revision: -> {}) { true } }
       .to raise_error(Pglpg::Knowledge::AccessDenied)
   end
+
+  it "reauthorizes only affected IDs, preserving ordering and the prior snapshot" do
+    added = Pglpg::Knowledge::QuestionId.new(8)
+    affected = [ids.first, ids[1], added]
+    items = [ids[1], added].to_h { |id| [id, double(question: double(id: id))] }
+    expect(session).to receive(:review_questions).with(affected).and_return(items)
+
+    refreshed = snapshot.refresh(session, audience: "reader", from: "one", revision: -> { "two" }, affected:) do |item|
+      item.question.id == added
+    end
+
+    expect(refreshed.page(offset: 0, limit: 10)).to eq([added, ids[2], ids[3]])
+    expect(refreshed.valid?(audience: "reader", revision: "two")).to be(true)
+    expect(snapshot.page(offset: 0, limit: 10)).to eq([ids[0], ids[2], ids[3]])
+  end
+
+  it "rejects a mismatched audience or a revision that changes during refresh" do
+    expect do
+      snapshot.refresh(session, audience: "other", from: "one", revision:, affected: []) { true }
+    end.to raise_error(Pglpg::Knowledge::AccessDenied)
+
+    versions = ["two", "three"]
+    expect do
+      snapshot.refresh(session, audience: "reader", from: "one", revision: -> { versions.shift }, affected: []) { true }
+    end.to raise_error(Pglpg::Knowledge::StaleReview)
+  end
 end
