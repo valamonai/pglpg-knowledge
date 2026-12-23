@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.7 (2026-12-23)
+
+Reuse freshly inserted assertion, contribution and question rows in PostgreSQL. Preserve scoped reads, retry lookups and locks for existing contributions.
+
 ## 0.3.0.pre.6 (2026-12-23)
 
 Read eligible contributions and their scoped membership keys in one query.

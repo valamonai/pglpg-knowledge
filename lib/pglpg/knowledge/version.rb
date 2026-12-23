@@ -2,6 +2,6 @@
 
 module Pglpg
   module Knowledge
-    VERSION = "0.3.0.pre.6"
+    VERSION = "0.3.0.pre.7"
   end
 end

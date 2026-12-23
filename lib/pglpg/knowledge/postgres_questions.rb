@@ -61,8 +61,9 @@ module Pglpg
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
 
         id = assertion.assertion_id.value.to_i
-        @contributions.insert_all([{ assertion_id: id }], unique_by: :assertion_id)
-        link = @contributions.lock.find_by!(assertion_id: id)
+        # A newly inserted row is already locked until this transaction ends.
+        link, = PostgresInsert.call(@contributions, { assertion_id: id }, unique_by: :assertion_id)
+        link = @contributions.lock.find_by!(assertion_id: id) unless link&.assertion_id == id
         old = @memberships.find(link.membership_id) if link.membership_id
         if current?(assertion, context:, project:)
           claim, key = yield
@@ -326,8 +327,10 @@ module Pglpg
       def identify(domain, statement, key)
         identity = { identity_domain: domain, subject_id: statement.subject.id, property_id: statement.property.to_s,
                      scope_version: key.version, scope_digest: key.digest }
-        @questions.insert_all([identity.merge(scope_canonical: key.canonical)], unique_by: KEY)
-        row = @questions.uncached { @questions.find_by!(identity) }
+        row, = PostgresInsert.call(@questions, identity.merge(scope_canonical: key.canonical), unique_by: KEY)
+        unless row && identity.all? { |column, value| row.public_send(column) == value }
+          row = @questions.uncached { @questions.find_by!(identity) }
+        end
         raise AccessDenied unless row.scope_canonical == key.canonical
 
         row

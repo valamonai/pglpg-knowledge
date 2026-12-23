@@ -39,6 +39,34 @@ RSpec.describe Pglpg::Knowledge::PostgresQuestions do
 
   def sizes = [questions.count, memberships.count, contributions.count]
 
+  it "uses returned question and contribution rows, then locks an existing contribution on replay" do
+    selects = []
+    listener = lambda do |*, payload|
+      sql = payload.fetch(:sql)
+      selects << sql if sql.start_with?("SELECT")
+    end
+
+    first = ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { record }
+    expect(selects).not_to include(match(/FROM "score_contributions".*FOR UPDATE/))
+    expect(selects).not_to include(match(/FROM "score_questions".*"scope_digest"/))
+
+    selects.clear
+    ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { session.reproject(first.assertion_id) }
+    expect(selects).to include(match(/FROM "score_contributions".*FOR UPDATE/))
+    expect(selects).to include(match(/FROM "score_questions".*"scope_digest"/))
+    expect(sizes).to eq([1, 1, 1])
+    expect(questions.first.lock_version).to eq(1)
+  end
+
+  it "rejects a fresh contribution hidden by the active model scope" do
+    contributions.where.not(membership_id: nil).scoping do
+      expect { record }.to raise_error(ActiveRecord::RecordNotFound)
+    end
+
+    expect(sizes).to eq([0, 0, 0])
+    expect(totals).to eq([0, 0, 0, 0])
+  end
+
   it "preserves five reports as four claim memberships in three scopes with one genuine disagreement" do
     first = record
     second = publish_card("second", count(5))

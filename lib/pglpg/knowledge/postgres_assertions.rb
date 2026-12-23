@@ -115,12 +115,15 @@ module Pglpg
         import = attributes[:import_key]
         index = import ? "#{@model.table_name}_import" : "#{@model.table_name}_retry"
         key = import ? attributes.slice(*IMPORT_KEY) : attributes.slice(*KEY).merge(import_key: nil)
-        inserted = @model.insert_all([attributes], unique_by: index, returning: %w[id], record_timestamps: false)
+        row, created = PostgresInsert.call(@model, attributes, unique_by: index, record_timestamps: false)
         # A concurrent writer can win the unique key. Read its committed row
         # in a fresh Read Committed snapshot without updating its provenance.
-        row = @model.uncached { @model.find_by(key) }
+        unless row && key.all? { |column, value| row.public_send(column) == value }
+          row = @model.uncached { @model.find_by(key) }
+        end
         raise AccessDenied unless row
-        [row, inserted.rows.any?]
+
+        [row, created]
       end
 
       def lookup_many(ids, context:, **scope)
