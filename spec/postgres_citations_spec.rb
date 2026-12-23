@@ -345,6 +345,22 @@ RSpec.describe Pglpg::Knowledge::PostgresCitations do
     expect(graph_totals).to eq(before)
   end
 
+  it "rechecks the supplying assertion after the citation policy grants the write" do
+    input
+    before = graph_totals
+    hidden = false
+    allow(library).to receive(:allowed_ids).and_wrap_original do |method, **args|
+      hidden && args[:kind] == :assertions ? [] : method.call(**args)
+    end
+    allow(library).to receive(:cite?) do
+      hidden = true
+      true
+    end
+
+    expect { cite }.to raise_error(knowledge::AccessDenied)
+    expect(graph_totals).to eq(before)
+  end
+
   it "converges on one attributed citation under concurrent retries", :concurrent do
     bound = session
     args = input

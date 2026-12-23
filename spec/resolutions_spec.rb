@@ -333,6 +333,52 @@ RSpec.describe Pglpg::Knowledge::PostgresResolutions do
     expect(pointers).to eq([changed.id.value, changed.id.value])
   end
 
+  it "rechecks selected citations when the decision policy changes their visibility" do
+    support
+    hidden = false
+    allow(library).to receive(:allowed_ids).and_wrap_original do |method, **args|
+      hidden && args[:kind] == :citations ? [] : method.call(**args)
+    end
+    allow(library).to receive(:resolve?) do
+      hidden = true
+      true
+    end
+
+    expect { accept }.to raise_error(knowledge::StaleReview)
+    expect(rows.count).to eq(0)
+    expect(pointers).to eq([nil, nil])
+  end
+
+  it "verifies a host-supplied token against the locked review after policy checks" do
+    support
+    initial = current
+    snapshot_token = lambda do |review, observations|
+      expect(review).to eq(initial)
+      expect(observations.keys).to eq([first.assertion_id])
+      expect(observations.fetch(first.assertion_id).first).to eq(first)
+      review.token
+    end
+    result = decide(:accept, claims: [first.claim], ids: [support.id], token: snapshot_token)
+    expect(result).to eq(current.effective)
+
+    history_token = lambda do |review, _, history|
+      expect(history).to eq(session.views(question_id: id).history)
+      expect(history.map(&:decision)).to eq([result])
+      review.token
+    end
+    disputed = decide(:dispute, token: history_token)
+    expect(disputed.action).to eq(:dispute)
+
+    allow(library).to receive(:resolve?) do
+      library.revision += 1
+      true
+    end
+    expect do
+      decide(:dispute, token: ->(review, _) { review.token })
+    end.to raise_error(knowledge::StaleReview)
+    expect(rows.count).to eq(2)
+  end
+
   it "rolls back audit failures, denied projections and mid-write access changes" do
     support
     before = totals

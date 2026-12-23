@@ -56,6 +56,25 @@ RSpec.describe Pglpg::Knowledge::Views do
     end
   end
 
+  it "gets the same lock suppliers and exact graph paths in a fully visible private graph" do
+    replacement
+    klass = Class.new(Pglpg::Context) do
+      include Pglpg::Knowledge::ScopedReads
+      def unfiltered_knowledge_graph? = viewer.writer
+    end
+    writer = klass.new(ViewExample::Graph, context.viewer)
+    expected = session.review_with_history(id)
+    writer.with_scoped_reads do
+      scoped = library.bind(writer, registry: ViewExample::Review)
+      expect(scoped.review_with_history(id)).to eq(expected)
+      inputs = scoped.review_lock_inputs(id)
+      expect(inputs.current_ids).to match_array(expected.assertions.keys)
+      expect(inputs.assertions).to eq(expected.assertions)
+      restrict(:citations, correction.id)
+      expect(scoped.review(id).latest).to be_nil
+    end
+  end
+
   def compare_latest
     review = session.review(id)
     current = venues.reviews.fetch(0)
@@ -80,6 +99,57 @@ RSpec.describe Pglpg::Knowledge::Views do
     expect(session.views(question_id: knowledge::QuestionId.new("unknown")).reviews).to be_empty
     expect(session.views(question_id: knowledge::QuestionId.new(id.value.upcase)).history).to be_empty
     expect(session.views(subject: context.insert_node(:Match), property: :played_at).candidates).to be_empty
+  end
+
+  it "loads the same current review, current observations and ordered history together" do
+    replacement
+    view = session.views(question_id: id)
+    batch = session.review_with_history(id)
+    expect(batch.review).to eq(session.review(id))
+    expect(batch.view).to eq(view.reviews.first)
+    expect(batch.history).to eq(view.history)
+    expect(batch.assertions).to eq(session.assertion_claims([old.assertion_id, updated.assertion_id]))
+    expect(session.review_with_history(id, history: false).history).to be_empty
+
+    restrict(:resolutions, replacement.id)
+    hidden = session.review_with_history(id)
+    expect(hidden.review).to eq(session.review(id))
+    expect(hidden.view.accepted).to be_empty
+    expect(hidden.history.map(&:decision)).to eq([first])
+  end
+
+  it "batches selected current observations and streams visible questions in descending identity order" do
+    first
+    opening = observe("opening", 5)
+    closing = observe("closing", 3, period: "second half")
+    limited = observe("limited", 1, period: "extra time", level: 3)
+    scope = session.each_review_question.to_a
+    ids = scope.map { |item| item.question.id }
+    expect(ids.map(&:value)).to eq(ids.map(&:value).sort.reverse)
+    expect(scope.flat_map { |item| item.assertions.values.map(&:first) }).to contain_exactly(old, opening, closing, limited)
+
+    visible = reader.review_questions(ids.reverse + [knowledge::QuestionId.new(id.value.upcase)])
+    expect(visible.keys).to eq(ids.reverse & reader.each_review_question.map { |item| item.question.id })
+    expect(visible.values.flat_map { |item| item.assertions.values.map(&:first) }).to contain_exactly(old, opening, closing)
+    expect(visible.fetch(id).question.effective_acceptance).to eq([old.claim])
+  end
+
+  it "keeps graph reads bounded when a page contains unrelated scalar claims" do
+    25.times do |index|
+      observe("scorecard-#{index}", index + 1, period: "period #{index}")
+    end
+    ids = counts.reviews.map { |item| item.question.id }
+    sql_count = lambda do |keys|
+      calls = 0
+      log = ->(*args) { calls += 1 unless %w[SCHEMA TRANSACTION].include?(args.last[:name]) }
+      ActiveSupport::Notifications.subscribed(log, "sql.active_record") do
+        expect(session.review_questions(keys).keys).to eq(keys)
+      end
+      calls
+    end
+
+    expect(ids.size).to eq(25)
+    expect(sql_count.call(ids)).to be <= sql_count.call(ids.take(3)) + 2
   end
 
   it "includes pending candidates without evidence and exposes only visible disagreements" do

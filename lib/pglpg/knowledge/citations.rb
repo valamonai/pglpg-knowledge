@@ -8,7 +8,7 @@ module Pglpg
                                      :stance, :actor_id, :created_at)
 
     class Citations
-      def initialize(session, host, domain, scope, assertions, references, &question)
+      def initialize(session, host, domain, scope, assertions, references, registry, &question)
         @session = session
         @host = host
         @store = host.citations
@@ -17,6 +17,7 @@ module Pglpg
         @partition = { identity_domain: domain, project_key: -scope.fetch(:project).to_s }.freeze
         @assertions = assertions
         @references = references
+        @registry = registry
         @question = question
       end
 
@@ -113,7 +114,12 @@ module Pglpg
           ))
           id = logical_id(row)
           @store.project(id, **input, **@scope) if created && !draft
-          result = find(id, draft:)
+          # Recheck the created citation against freshly verified membership and grants.
+          rows = authorized_rows(@partition.merge(question_id: question_id.value, draft:), [id], draft)
+          raise AccessDenied if rows.empty?
+
+          batch = question_inputs(question_id)
+          result = resolve(rows, batch.questions, draft, sources: batch.sources).first&.first
           raise AccessDenied unless result && result.reference == input.fetch(:reference) && result.claim == claim
 
           [result, created]
@@ -141,9 +147,19 @@ module Pglpg
         raise AccessDenied, "citation unavailable", cause: nil
       end
 
+      def question_inputs(question_id)
+        raise AccessDenied unless @host.permissions.project?(**@scope) == true &&
+                                  @host.projects.identity_domain(**@scope) == @partition.fetch(:identity_domain)
+
+        @host.questions.review_batch([question_id.value], **@scope,
+                                     domain: @partition.fetch(:identity_domain), registry: @registry,
+                                     assertions: @assertions)
+      end
+
       def authorize!(question_id, claim, reference_id, supplied_by, stance, draft)
-        question = @question.call(question_id)
-        assertion = @session.assertion(supplied_by)
+        batch = question_inputs(question_id)
+        question = batch.questions[question_id.value]
+        assertion = batch.sources[supplied_by]
         reference = @references.find(reference_id)
         candidate = target(question, claim, assertion, reference)
         raise AccessDenied unless candidate

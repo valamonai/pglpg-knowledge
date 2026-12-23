@@ -290,10 +290,10 @@ RSpec.describe Pglpg::Knowledge::SourceProvenance do
       session.resolve(question_id: key, action: :accept, token: session.review(key).token,
                       claims: [item.claim], citation_ids: [support.id])
     end
-    tables = []
+    queries = []
     observer = lambda do |*args|
       sql = args.last[:sql]
-      tables << sql[/FROM "(library_\w+)"/, 1] if sql.start_with?("SELECT")
+      queries << sql.scan(/FROM "(library_\w+)"/).flatten if sql.start_with?("SELECT")
     end
     result = ProvenanceExample::Database.uncached do
       ActiveSupport::Notifications.subscribed(observer, "sql.active_record") { session.evidence_impact(article.id) }
@@ -301,9 +301,11 @@ RSpec.describe Pglpg::Knowledge::SourceProvenance do
     expect(result.claims.size).to eq(5)
     expect(result.decisions.map(&:resolution)).to match_array(decisions)
     expect(result.decisions).to all(be_effective)
+    tables = queries.flatten
     %w[library_questions library_memberships library_contributions library_assertions].each do |table|
       expect(tables.count(table)).to eq(1)
     end
+    expect(queries).to include(contain_exactly("library_contributions", "library_memberships"))
     expect(tables.count("library_attributions")).to eq(2)
   end
 

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.3.0.pre.7 (2026-12-23)
+
+Reuse freshly inserted assertion, contribution and question rows in PostgreSQL. Preserve scoped reads, retry lookups and locks for existing contributions.
+
+## 0.3.0.pre.6 (2026-12-23)
+
+Read eligible contributions and their scoped membership keys in one query.
+
+## 0.3.0.pre.5 (2026-12-23)
+
+Allow a bounded immutable handoff of verified draft inputs to an independently authorized submission.
+
+## 0.3.0.pre.4 (2026-12-23)
+
+Look up lock suppliers by resolution ID before comparing historical assertions to current membership.
+
+## 0.3.0.pre.3 (2026-12-23)
+
+Refresh affected queue IDs and batch review locks, history and decision inputs. Add opt-in scoped graph reads, verified input reuse and a locked comparison callback. No library schema changes.
+
+## 0.3.0.pre.2 (2026-12-23)
+
+Batch canonical graph verification, visible review questions, history and assessments within a single read. No schema changes.
+
 ## 0.3.0.pre.1 (2026-12-23)
 
 Add observation metadata, individual assertion assessments and ordered decision evidence. Use the matching Statements prerelease and fresh PostgreSQL stores.

@@ -62,6 +62,41 @@ RSpec.describe "Recording assertions" do
     expect(session.assertion(first.assertion_id).activity).to eq("activity/1")
   end
 
+  it "uses the returned fresh assertion and looks up the immutable row on retry" do
+    lookups = []
+    listener = lambda do |*, payload|
+      sql = payload.fetch(:sql)
+      lookups << sql if sql.start_with?("SELECT") &&
+                        sql.include?('FROM "score_assertions"') && sql.include?('"score_assertions"."mapping"')
+    end
+
+    first = ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { record }
+    expect(lookups).to be_empty
+    retry_record = ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { record(activity: "retry") }
+    expect(lookups.size).to eq(1)
+    expect(retry_record).to eq(first)
+  end
+
+  it "rejects a newly inserted assertion hidden by the active model scope" do
+    rows.where.not(actor_id: "editor").scoping do
+      expect { record }.to raise_error(Pglpg::Knowledge::AccessDenied)
+    end
+
+    expect(totals).to eq([0, 0, 0, 0])
+  end
+
+  it "preserves the filter of an explicitly scoped assertion store" do
+    record
+    model = rows.where.not(actor_id: "editor")
+    store = Pglpg::Knowledge::PostgresAssertions.new(model:)
+    attributes = rows.first.attributes.symbolize_keys.except(:id).merge(mapping: "other/v1")
+
+    expect do
+      db.transaction(requires_new: true) { store.append(attributes) }
+    end.to raise_error(Pglpg::Knowledge::AccessDenied)
+    expect(totals).to eq([1, 1, 1, 1])
+  end
+
   it "retains immutable observation provenance on the assertion" do
     observed_at = Time.new(2026, 2, 1, 14, 45, 0, "+03:00")
     options = { stance: :refutes, confidence: 0.25, observed_at:, locators: ["page 2", "row 7"],

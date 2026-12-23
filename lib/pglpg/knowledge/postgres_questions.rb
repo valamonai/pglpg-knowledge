@@ -40,7 +40,8 @@ module Pglpg
         end
       end
 
-      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil, queue: nil, facets: nil)
+      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil, queue: nil, facets: nil, review_inputs: nil)
+        @review_inputs = review_inputs
         @questions = questions
         @memberships = memberships
         @contributions = contributions
@@ -60,8 +61,9 @@ module Pglpg
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
 
         id = assertion.assertion_id.value.to_i
-        @contributions.insert_all([{ assertion_id: id }], unique_by: :assertion_id)
-        link = @contributions.lock.find_by!(assertion_id: id)
+        # A newly inserted row is already locked until this transaction ends.
+        link, = PostgresInsert.call(@contributions, { assertion_id: id }, unique_by: :assertion_id)
+        link = @contributions.lock.find_by!(assertion_id: id) unless link&.assertion_id == id
         old = @memberships.find(link.membership_id) if link.membership_id
         if current?(assertion, context:, project:)
           claim, key = yield
@@ -91,13 +93,84 @@ module Pglpg
         review_rows(rows, context:, project:, domain:, registry:, assertions:)
       end
 
+      # Share only the undecorated question and its authorized sources. A
+      # decision, token or citation must always come from the current read.
+      # The host provides a fresh version of every eligibility dependency.
+      class ReviewInputs
+        Entry = Data.define(:key, :stamp, :questions, :sources)
+        private_constant :Entry
+
+        def initialize(checkpoint: nil, &version)
+          raise ArgumentError unless checkpoint.nil? || checkpoint.is_a?(Entry)
+
+          @entry = checkpoint
+          @version = version
+        end
+
+        # A short-lived in-process handoff between a verified draft and
+        # submission. Retain no row, session, policy callback or review token.
+        # The next reader still needs an exact key and live eligibility stamp.
+        def checkpoint(limit:)
+          entry = @entry
+          return unless entry && entry.sources.size <= limit
+
+          # Rails zoned timestamps can retain mutable time zone internals.
+          # Preserve the instant with an independent frozen UTC value.
+          pins = entry.sources.transform_values do |item|
+            next item if Ractor.shareable?(item) || !item.is_a?(Assertion)
+
+            times = item.to_h.slice(:created_at, :observed_at, :event_at, :observed_through)
+            item.with(**times.transform_values { |time| time&.to_time&.getutc&.freeze })
+          end
+          questions, sources, stamp = Ractor.make_shareable([entry.questions, pins, entry.stamp], copy: true)
+          Entry.new(entry.key.freeze, stamp, questions, sources)
+        rescue Ractor::Error, TypeError
+          nil
+        end
+
+        def fetch(row, context:, project:, domain:, registry:)
+          key = [context.graph, context.viewer, context.as_of, project, domain, registry, row.id, row.subject_id, row.property_id,
+                 row.scope_version, row.scope_digest, row.scope_canonical]
+          before = @version.call(row)
+          entry = @entry
+          if before && entry&.key == key && entry.stamp == before
+            return ReviewBatch.new(entry.questions, { row.id => row }, entry.sources)
+          end
+
+          @entry = nil
+          batch = yield
+          if before && batch.questions.size == 1 && before == @version.call(row)
+            @entry = Entry.new(key, before, batch.questions.freeze, batch.sources.freeze)
+          end
+          batch
+        end
+      end
+
       def review_rows(rows, context:, project:, domain:, registry:, assertions:)
+        if @review_inputs && rows.one?
+          return @review_inputs.fetch(rows.first, context:, project:, domain:, registry:) do
+            build_review_rows(rows, context:, project:, domain:, registry:, assertions:)
+          end
+        end
+
+        build_review_rows(rows, context:, project:, domain:, registry:, assertions:)
+      end
+
+      def build_review_rows(rows, context:, project:, domain:, registry:, assertions:)
         review = QuestionReview.new(registry, domain, @provenance, nil, context:, project:)
         sources = {}
         items = eligible(rows, assertions, review, context:, project:) do |assertion|
           sources[assertion.assertion_id] = assertion
         end
         ReviewBatch.new(items.index_by { |item| item.id.value }, rows.index_by(&:id), sources)
+      end
+
+      private :build_review_rows
+
+      def each_review_row(context:, domain:, &block)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+
+        @questions.where(identity_domain: domain).find_in_batches(batch_size: 50, order: :desc, &block)
       end
 
       # A retired report can leave a stable question with no current members.
@@ -254,24 +327,34 @@ module Pglpg
       def identify(domain, statement, key)
         identity = { identity_domain: domain, subject_id: statement.subject.id, property_id: statement.property.to_s,
                      scope_version: key.version, scope_digest: key.digest }
-        @questions.insert_all([identity.merge(scope_canonical: key.canonical)], unique_by: KEY)
-        row = @questions.uncached { @questions.find_by!(identity) }
+        row, = PostgresInsert.call(@questions, identity.merge(scope_canonical: key.canonical), unique_by: KEY)
+        unless row && identity.all? { |column, value| row.public_send(column) == value }
+          row = @questions.uncached { @questions.find_by!(identity) }
+        end
         raise AccessDenied unless row.scope_canonical == key.canonical
 
         row
       end
 
       def eligible(rows, assertions, review, **scope)
-        members = @memberships.where(question_id: rows.map(&:id)).index_by(&:id)
-        links = @contributions.where(membership_id: members.keys).order(:assertion_id).pluck(:assertion_id, :membership_id)
-        by_id = links.to_h { |id, member| [AssertionId.new(id), members.fetch(member)] }
+        return [] if rows.empty?
+
+        contributions = @contributions.arel_table
+        membership_rows = @memberships.where(question_id: rows.map(&:id)).select(:id, :question_id, :claim_id)
+        # Use the model's attribute types when plucking from the scoped subquery.
+        members = @memberships.arel_table.alias("eligible_memberships")
+        join = contributions.join(membership_rows.arel.as(members.name))
+                            .on(contributions[:membership_id].eq(members[:id])).join_sources
+        links = @contributions.joins(join).order(contributions[:assertion_id])
+                              .pluck(contributions[:assertion_id], members[:question_id], members[:claim_id])
+        by_id = links.to_h { |id, question_id, claim_id| [AssertionId.new(id), [question_id, claim_id]] }
         groups = Hash.new { |h, k| h[k] = [] }
         assertions.each_reviewable(by_id.keys) do |assertion, claim|
-          member = by_id.fetch(assertion.assertion_id)
-          next unless member.claim_id == claim.ref.id && current?(assertion, **scope)
+          question_id, claim_id = by_id.fetch(assertion.assertion_id)
+          next unless claim_id == claim.ref.id && current?(assertion, **scope)
 
           yield assertion if block_given?
-          groups[member.question_id] << [assertion, claim]
+          groups[question_id] << [assertion, claim]
         end
         review.build(rows, groups)
       end

@@ -76,6 +76,7 @@ module Pglpg
       end
 
       def assessments_for(assertion_id) = assessments.history(assertion_id)
+      def assessments_for_many(assertion_ids) = assessments(batch: true).history_many(assertion_ids)
       def assertion_assessment(assertion_id) = assessments.current(assertion_id)
       def confirmed_assertions(ids) = assessments.confirmed(ids)
       def confirmed_assertion_claims(ids) = assessments.confirmed(ids, claims: true)
@@ -134,9 +135,36 @@ module Pglpg
       end
 
       def review(question_id) = resolutions.review(question_id)
+
+      def review_with_history(question_id, history: true)
+        review_reader.review_with_history(question_id, history:)
+      end
+
+      # Lock discovery only. Never exposes a token or implies that a
+      # previous decision is visible. Includes visible historical suppliers.
+      def review_lock_inputs(question_id) = review_reader.review_lock_inputs(question_id)
+
+      def review_questions(question_ids)
+        unless question_ids.is_a?(Array) && question_ids.size <= 500 && question_ids.all?(QuestionId)
+          raise ArgumentError, "expected up to 500 question IDs"
+        end
+
+        review_reader.review_questions(question_ids)
+      end
+
+      def each_review_question(&block)
+        return enum_for(:each_review_question) unless block
+
+        review_reader.each_review_question(&block)
+      end
+
       def resolutions_for(question_id) = resolutions.history(question_id)
       def rebuild_resolutions(question_id) = resolutions.rebuild(question_id)
 
+      # A host that edits citations before submitting may supply a callable
+      # token. It receives the locked review and its observations, with the
+      # decision history as a third argument if the callable declares arity 3.
+      # The host verifies the expected edits before returning the locked token.
       def resolve(question_id:, token:, action:, claims: [], citation_ids: [], evidence: nil, reason: nil)
         resolutions.resolve(question_id:, token:, action:, claims:, citation_ids:, evidence:, reason:)
       end
@@ -204,10 +232,16 @@ module Pglpg
         end
       end
 
+      def review_reader
+        raise ConfigurationError, "configure a resolution store" unless @host.resolutions
+
+        ViewReader.new(self, @host, @domain, @scope, assertions(batch: true), citations, @registry)
+      end
+
       def resolutions(reader = Resolutions)
         raise ConfigurationError, "configure a resolution store" unless @host.resolutions
 
-        reader.new(self, @host, @domain, @scope, assertions, citations, @registry) do |id|
+        reader.new(self, @host, @domain, @scope, assertions(batch: true), citations, @registry) do |id|
           question_query(evidence: false).find(id)
         end
       end
@@ -216,7 +250,7 @@ module Pglpg
         raise ConfigurationError, "configure a citation store" unless @host.citations.is_a?(PostgresCitations)
 
         # Resolve eligibility without recursively loading evidence counts.
-        Citations.new(self, @host, @domain, @scope, assertions, references) do |id|
+        Citations.new(self, @host, @domain, @scope, assertions(batch: true), references, @registry) do |id|
           question_query(evidence: false).find(id)
         end
       end
@@ -235,8 +269,8 @@ module Pglpg
         Assertions.new(self, @registry, @host, @domain, @scope, batch:)
       end
 
-      def assessments
-        Assessments.new(self, @host, @domain, @scope, assertions)
+      def assessments(batch: false)
+        Assessments.new(self, @host, @domain, @scope, assertions(batch:))
       end
 
       # Never cache a membership decision in a long-lived query or session.
@@ -256,6 +290,13 @@ module Pglpg
           end
         end.uniq.freeze
         return {} if requested.empty?
+
+        if kind == :materials && @host.permissions.respond_to?(:visible_materials)
+          records = @host.permissions.visible_materials(**@scope, ids: requested)
+          raise AdapterError, "expected materials by ID" unless records.is_a?(Hash)
+
+          return records.slice(*requested)
+        end
 
         allowed = @host.permissions.allowed_ids(**@scope, kind:, ids: requested)
         raise AccessDenied unless allowed.is_a?(Array) && (allowed - requested).empty?

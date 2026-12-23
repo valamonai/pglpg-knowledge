@@ -37,11 +37,7 @@ module Pglpg
       def projections(context, rows)
         return {} if rows.empty?
 
-        query = context.match.node(:decision, :Resolution, resolution_id: rows.map(&:id))
-        questions = endpoints(query.in(:HAS_RESOLUTION, :target)) { |question| question[:question_id] }
-        actors = endpoints(query.in(:MADE, :target))
-        accepted = endpoints(query.out(:ACCEPTS, :target))
-        selected = endpoints(query.out(:USES_CITATION, :target))
+        questions, actors, accepted, selected = projection_paths(context, rows)
         rows.each_with_object({}) do |row, result|
           targets = questions.fetch(row.id, [])
           next unless targets.one?
@@ -55,6 +51,27 @@ module Pglpg
       end
 
       private
+
+      def projection_paths(context, rows)
+        if PrivatePaths.enabled?(context)
+          kinds = %w[HAS_RESOLUTION MADE ACCEPTS USES_CITATION]
+          paths = kinds.to_h { |kind| [kind, {}] }
+          edges = PrivatePaths.read(context, :Resolution, :resolution_id, rows.map(&:id),
+                                    incoming: kinds.first(2), outgoing: kinds.last(2))
+          edges.each do |id, node, kind, target, question|
+            value = kind == "HAS_RESOLUTION" ? question : context.graph.ref(:node, target)
+            (paths.fetch(kind)[id] ||= []) << [context.graph.ref(:node, node), value]
+          end
+          return paths.values
+        end
+
+        query = context.match.node(:decision, :Resolution, resolution_id: rows.map(&:id))
+        questions = endpoints(query.in(:HAS_RESOLUTION, :target)) { |question| question[:question_id] }
+        actors = endpoints(query.in(:MADE, :target))
+        accepted = endpoints(query.out(:ACCEPTS, :target))
+        selected = endpoints(query.out(:USES_CITATION, :target))
+        [questions, actors, accepted, selected]
+      end
 
       def endpoints(query)
         size = [500, Pglpg.configuration.max_rows].min

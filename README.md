@@ -50,7 +50,7 @@ With compatible batch APIs in both dependencies and the standard keyed projectio
 
 ## Installing the 0.3.0 prerelease
 
-The package targets Ruby 4.0+, pglpg 0.6.x, pglpg-statements 0.2.1.pre.1 and PostgreSQL 18+ for persistence. Rails is optional. For a local build use the [clean installation procedure](docs/RELEASING.md).
+The package targets Ruby 4.0+, pglpg 0.6.x, pglpg-statements 0.2.1.pre.2 and PostgreSQL 18+ for persistence. Rails is optional. For a local build use the [clean installation procedure](docs/RELEASING.md).
 
 Two complete hosts share the PostgreSQL adapters and use different review rules. Each starts in an empty disposable database, indexes the queue, selects versioned citations, verifies a decision and rolls back.
 
@@ -74,3 +74,76 @@ gem build pglpg-knowledge.gemspec --strict
 ```
 
 MIT licensed. See [LICENSE](LICENSE).
+
+## Reading reviews in batches
+
+Use `session.review_with_history(id)` to read a review, its view, visible history
+and verified assertion pairs together. Pass `history: false` when history is
+unnecessary. For queues, `session.each_review_question` streams visible
+questions in descending ID order. `session.review_questions(ids)` rehydrates
+a bounded page of typed IDs. These queue items include provenance counts and
+authorized assertion pairs. Use the full reader for decisions and history.
+Keep all pairs inside the same authorized read. Submit commands with the
+original review token so the locked write can check current inputs again.
+
+`Pglpg::Knowledge::QueueSnapshot.build(session, audience:, revision:) { |item| ... }`
+retains only IDs that match the host predicate. The host must supply a nonempty
+audience key including project and viewer, and a callable returning a version
+string that changes transactionally with every permission, membership,
+decision, source and other eligibility change. Check `valid?(audience:, revision:)`
+against the current version before using size, page or following. Reauthorize
+page contents and fall back to live reads on any mismatch. Avoid this index
+for time-dependent permissions or when complete invalidation is unavailable.
+
+A permissions adapter can implement `with_assertion_read(**scope) { ... }`
+to batch source and entity checks during one verification phase. Yield once
+and discard temporary lookups in an ensure block, even on failure. Never
+share those lookups across policy callbacks, users or write phases.
+
+For repeated single-question lookups, a host can pass a
+`PostgresQuestions::ReviewInputs.new { |row| ... }` instance as
+`review_inputs:`. Keep the instance local to the host's authorized read path.
+Return an immutable version that changes with every dependency of the question's
+eligible assertions and provenance, including membership, source revision,
+visibility and policy. Return `nil` whenever the host cannot verify that version.
+The cache reuses verified inputs for the same graph, viewer, temporal scope,
+project, domain, registry and question identity. Each read uses its current
+question row and builds its own decisions, review tokens and citations.
+
+A host that sets a transaction-local PostgreSQL statement timeout can include
+`Pglpg::Knowledge::ScopedReads` in a `Pglpg::Context` subclass. Call
+`context.with_scoped_reads { ... }` inside the open graph transaction to run
+ordinary compiled reads for that context under one savepoint. Handle
+`Pglpg::QueryTimeout` outside the block so the savepoint can roll back first.
+Reads with explicit timeout options, reads with other contexts and reads outside
+the block use the core reader's timeout and savepoint behavior.
+
+Only a trusted writer with unrestricted access to a private, non-temporal
+graph may also implement `unfiltered_knowledge_graph?` returning true.
+This enables direct PostgreSQL endpoint reads for references, citations
+and decisions inside the scope. Leave this off for any filtered graph.
+The host still authorizes each supplied assertion, material and citation.
+A permissions adapter implementing `visible_materials(ids:, **scope)` must
+apply the full materials policy and return authorized records keyed by ID.
+
+Use `session.review_lock_inputs(id)` for lock discovery. It includes visible
+historical suppliers when a previous decision considered other assertions.
+After locking, fetch the review again. A callable `token:` on `resolve` can
+compare the locked review and observations to an earlier review after adding
+citations. A three-argument callable also receives visible history. Reject
+unexpected changes before returning the current token. The resolver checks
+the token again after policy callbacks and before writing.
+
+`QueueSnapshot#refresh` requires a complete set of affected question IDs and
+the same audience and starting revision. Rebuild or use live reads when the
+host cannot enumerate every dependency change. The supplied block classifies
+each newly authorized question, including those previously absent.
+
+For a short-lived draft, `inputs.checkpoint(limit:)` returns an optional
+in-process copy of the authorized question inputs. It excludes review tokens,
+rows, sessions and callbacks. Hold it only in a trusted process, bound to the
+same viewer and draft, and supply it as `checkpoint:` to a new reader with
+a new live version callback. The host must track all eligibility dependencies
+across requests, including policy changes. Never accept a checkpoint from a
+client. Discard it if the viewer or policy cannot be reauthorized. The ordinary
+reader runs on a miss. Only use stable graph, registry and viewer keys.
