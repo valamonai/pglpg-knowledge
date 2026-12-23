@@ -1,0 +1,42 @@
+# frozen_string_literal: true
+
+require_relative "spec_helper"
+
+RSpec.describe Pglpg::Knowledge::QueueSnapshot do
+  let(:ids) { [9, 7, 5, 3].map { |n| Pglpg::Knowledge::QuestionId.new(n) } }
+  let(:session) do
+    items = ids.map { |id| double(question: double(id: id)) }
+    double(each_review_question: items.each)
+  end
+  let(:revision) { -> { "one" } }
+  subject(:snapshot) do
+    described_class.build(session, audience: "reader", revision:) { |item| item.question.id != ids[1] }
+  end
+
+  it "keeps authorized page boundaries and next links in descending order" do
+    expect(snapshot.size).to eq(3)
+    expect(snapshot.page(offset: 1, limit: 3)).to eq(ids.last(2))
+    expect(snapshot.page(offset: 4, limit: 1)).to eq([])
+    expect(snapshot.following(ids.first)).to eq(ids[2])
+    expect(snapshot.following(ids.last)).to be_nil
+    expect(snapshot.following(ids[1])).to eq(ids.first)
+    expect(snapshot.valid?(audience: "reader", revision: "one")).to be(true)
+    expect(snapshot.valid?(audience: "other", revision: "one")).to be(false)
+    expect(snapshot.valid?(audience: "reader", revision: "two")).to be(false)
+  end
+
+  it "rejects invalid pagination and out-of-order streams" do
+    [0, 1.5, 501].each { |n| expect { snapshot.page(offset: 0, limit: n) }.to raise_error(ArgumentError) }
+    expect { snapshot.page(offset: -1, limit: 1) }.to raise_error(ArgumentError)
+    allow(session).to receive(:each_review_question).and_return(session.each_review_question.to_a.reverse.each)
+    expect { described_class.build(session, audience: "reader", revision:) { true } }.to raise_error(ArgumentError)
+  end
+
+  it "rejects missing or changing versions" do
+    versions = ["one", "two"]
+    expect { described_class.build(session, audience: "reader", revision: -> { versions.shift }) { true } }
+      .to raise_error(Pglpg::Knowledge::StaleReview)
+    expect { described_class.build(session, audience: "reader", revision: -> {}) { true } }
+      .to raise_error(Pglpg::Knowledge::AccessDenied)
+  end
+end

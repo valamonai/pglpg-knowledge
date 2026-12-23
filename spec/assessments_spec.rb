@@ -63,13 +63,16 @@ RSpec.describe Pglpg::Knowledge::PostgresAssessments do
     unreviewed = record(source_revision: add_card("third"), stance: :supports)
 
     accepted = assess(first, :confirmed)
-    assess(second, :confirmed)
+    supported = assess(second, :confirmed)
     rejected = assess(first, :rejected)
 
     expect(accepted).to be_a(Pglpg::Knowledge::Assessment)
     expect(accepted).to have_attributes(assertion_id: first.assertion_id, status: :confirmed,
                                         actor_id: "editor", reason: "Source review")
     expect(reader.assessments_for(first.assertion_id)).to eq([accepted, rejected])
+    expect(reader.assessments_for_many([first.assertion_id, second.assertion_id, unreviewed.assertion_id])).to eq(
+      first.assertion_id => [accepted, rejected], second.assertion_id => [supported]
+    )
     expect(reader.assertion_assessment(first.assertion_id)).to eq(rejected)
     expect(reader.confirmed_assertions([first.assertion_id, second.assertion_id, unreviewed.assertion_id])).to(
       eq(second.assertion_id => second)
@@ -117,6 +120,7 @@ RSpec.describe Pglpg::Knowledge::PostgresAssessments do
     assess(restricted, :confirmed)
 
     expect(reader.assessments_for(restricted.assertion_id)).to be_empty
+    expect(reader.assessments_for_many([restricted.assertion_id, visible.assertion_id])).to be_empty
     expect(reader.assertion_assessment(restricted.assertion_id)).to be_nil
     expect(reader.confirmed_assertions([restricted.assertion_id])).to be_empty
     expect { assess(visible, :rejected, reviewer: reader) }.to raise_error(Pglpg::Knowledge::AccessDenied)

@@ -12,6 +12,8 @@ module Pglpg
       def entity? = value.is_a?(Ref)
     end
     ReviewView = Data.define(:question, :candidates, :conflicts, :latest, :effective, :accepted)
+    QuestionObservations = Data.define(:question, :assertions)
+    ReviewWithHistory = Data.define(:review, :view, :history, :assertions)
     DecisionView = Data.define(:decision, :effective, :candidates, :accepted)
 
     # A saved query retains its selector, never a permission grant or result.

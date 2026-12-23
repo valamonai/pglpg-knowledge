@@ -110,14 +110,22 @@ module Pglpg
 
       private
 
+      def load_current(rows)
+        raise AccessDenied unless @host.permissions.project?(**@scope) == true &&
+                                  @host.projects.identity_domain(**@scope) == @domain
+
+        @host.questions.review_rows(rows, **@scope, domain: @domain, registry: @registry, assertions: @assertions)
+      end
+
       def snapshot(row)
-        id = QuestionId.new(row.id)
-        question = @question.call(id)
+        batch = load_current([row])
+        question = batch.questions[row.id]
         return unless question
 
-        latest, effective = pointers(question, row)
+        citations = @citations.for_inputs(batch.questions, batch.sources)
+        records = visible(row, pointer_ids(row), current: current_inputs(question), evidence: citations.index_by(&:id))
+        latest, effective = pointers(question, row, records)
         question = apply(question, latest, effective)
-        citations = @citations.for_question(question)
         question = @citations.with_counts([question], items: citations).first
         token = signature(row, question, citations, latest, effective)
         Review.new(question, citations, latest, effective, token)
@@ -154,8 +162,12 @@ module Pglpg
         end
       end
 
+      def pointer_ids(row)
+        [row.latest_resolution_id, row.effective_acceptance_id].compact.uniq
+      end
+
       def pointers(question, row, records = nil)
-        ids = [row.latest_resolution_id, row.effective_acceptance_id].compact.uniq
+        ids = pointer_ids(row)
         return [nil, nil] if ids.empty?
 
         records ||= visible(row, ids, current: current_inputs(question))
@@ -228,18 +240,23 @@ module Pglpg
         considered = event.inputs.to_h do |key, node, _|
           [AssertionId.new(key), @context.graph.ref(:node, node)]
         end
-        pairs = verified[considered] ||= @assertions.snapshot_pairs(considered)
-        return unless pairs
+        input = verified.fetch(considered) { verified[considered] = recorded_scope(row, considered) }
+        return unless input
 
-        question = recorded_question(row, pairs)
-        return unless question
-
-        sources = pairs.transform_values(&:first)
+        question, sources = input
         citations = @citations.for_inputs({ row.id => question }, sources, ids: event.ids)
         return unless citations.size == event.ids.size
 
         decision = materialize(row, event, current: considered, evidence: citations.index_by(&:id))
         [decision, question, sources, citations] if decision
+      end
+
+      def recorded_scope(row, considered)
+        pairs = @assertions.snapshot_pairs(considered)
+        return unless pairs
+
+        question = recorded_question(row, pairs)
+        [question, pairs.transform_values(&:first)] if question
       end
 
       def materialize(question_row, event, current: {}, evidence: {})

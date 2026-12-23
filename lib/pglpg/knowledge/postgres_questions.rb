@@ -100,6 +100,12 @@ module Pglpg
         ReviewBatch.new(items.index_by { |item| item.id.value }, rows.index_by(&:id), sources)
       end
 
+      def each_review_row(context:, domain:, &block)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+
+        @questions.where(identity_domain: domain).find_in_batches(batch_size: 50, order: :desc, &block)
+      end
+
       # A retired report can leave a stable question with no current members.
       # History starts from the identity index and verifies pinned inputs.
       def view_rows(context:, domain:, subject:, property:, question_id:, &block)

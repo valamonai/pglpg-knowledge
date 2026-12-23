@@ -5,8 +5,7 @@ module Pglpg
     class ViewReader < ResolutionReader
       def fetch(selector, operation, through)
         @store.transaction(@context) do
-          raise AccessDenied unless @host.permissions.project?(**@scope) == true &&
-                                    @host.projects.identity_domain(**@scope) == @domain
+          authorize_scope!
 
           results = []
           @host.questions.view_rows(context: @context, domain: @domain, **selector) do |rows|
@@ -20,27 +19,103 @@ module Pglpg
         end
       end
 
+      def review_with_history(id, history:)
+        @store.transaction(@context) do
+          authorize_scope!
+
+          row = @host.questions.review_row(id, context: @context, domain: @domain)
+          next unless row
+
+          batch = load_current([row])
+          question = batch.questions[row.id]
+          next unless question
+
+          citations = @citations.for_inputs(batch.questions, batch.sources)
+          question = @citations.with_counts([question], items: citations).first
+          view = current_view(question, row, batch.sources, citations)
+          token = signature(row, view.question, citations, view.latest, view.effective)
+          review = Review.new(view.question, citations, view.latest, view.effective, token)
+          timeline = history ? decision_views([row], nil, last_only: false) : []
+          ReviewWithHistory.new(review, view, timeline.freeze, observations_for(question, batch.sources))
+        end
+      end
+
+      def review_questions(ids)
+        @store.transaction(@context) do
+          authorize_scope!
+          keys = ids.map(&:value).grep(/\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\z/)
+          batch = @host.questions.review_batch(keys, **@scope, domain: @domain, registry: @registry, assertions: @assertions)
+          items = question_observations(batch).index_by { |item| item.question.id }
+          ids.each_with_object({}) { |id, results| results[id] = items[id] if items.key?(id) }.freeze
+        end
+      end
+
+      def each_review_question
+        @store.transaction(@context) do
+          authorize_scope!
+          @host.questions.each_review_row(context: @context, domain: @domain) do |rows|
+            authorize_scope!
+            question_observations(load_current(rows)).each { |item| yield item }
+          end
+        end
+      end
+
       private
 
+      def authorize_scope!
+        raise AccessDenied unless @host.permissions.project?(**@scope) == true &&
+                                  @host.projects.identity_domain(**@scope) == @domain
+      end
+
+      def observations_for(question, sources)
+        question.candidates.each_with_object({}) do |candidate, inputs|
+          record = Statements::Record.new(candidate.claim, candidate.statement)
+          candidate.observation_ids.each { |key| inputs[key] = [sources.fetch(key), record].freeze }
+        end.freeze
+      end
+
+      def question_observations(batch)
+        current = batch.questions.transform_values { |question| current_inputs(question) }
+        requests = batch.questions.keys.to_h { |id| [id, pointer_ids(batch.rows.fetch(id))] }
+        events = []
+        each_visible_event(requests) { |event| events << event }
+        ids = events.flat_map(&:ids).uniq
+        evidence = @citations.for_inputs(batch.questions, batch.sources, ids:).index_by(&:id)
+        records = events.to_h do |event|
+          id = event.row.question_id
+          row = batch.rows.fetch(id)
+          [event.row.id, materialize(row, event, current: current.fetch(id), evidence:)]
+        end
+
+        batch.questions.values.map do |question|
+          row = batch.rows.fetch(question.id.value)
+          latest, effective = pointers(question, row, records)
+          QuestionObservations.new(apply(question, latest, effective), observations_for(question, batch.sources))
+        end
+      end
+
       def current_views(rows)
-        batch = @host.questions.review_rows(rows, **@scope, domain: @domain, registry: @registry, assertions: @assertions)
+        batch = load_current(rows)
         items = @citations.for_inputs(batch.questions, batch.sources)
         evidence = items.group_by(&:question_id)
         @citations.with_counts(batch.questions.values, items:).map do |question|
           row = batch.rows.fetch(question.id.value)
-          citations = evidence.fetch(question.id, [])
-          candidates = candidates_for(question, batch.sources, citations)
-          claims = candidates.index_by(&:claim)
-          conflicts = question.conflicts.map do |left, right|
-            ConflictView.new(question.id, claims.fetch(left), claims.fetch(right))
-          end.freeze
-
-          ids = [row.latest_resolution_id, row.effective_acceptance_id].compact.uniq
-          records = visible(row, ids, current: current_inputs(question), evidence: citations.index_by(&:id))
-          latest, effective = pointers(question, row, records)
-          facts = facts_for(effective, candidates)
-          ReviewView.new(apply(question, latest, effective), candidates, conflicts, latest, effective, facts)
+          current_view(question, row, batch.sources, evidence.fetch(question.id, []))
         end
+      end
+
+      def current_view(question, row, sources, citations)
+        candidates = candidates_for(question, sources, citations)
+        claims = candidates.index_by(&:claim)
+        conflicts = question.conflicts.map do |left, right|
+          ConflictView.new(question.id, claims.fetch(left), claims.fetch(right))
+        end.freeze
+
+        ids = pointer_ids(row)
+        records = visible(row, ids, current: current_inputs(question), evidence: citations.index_by(&:id))
+        latest, effective = pointers(question, row, records)
+        facts = facts_for(effective, candidates)
+        ReviewView.new(apply(question, latest, effective), candidates, conflicts, latest, effective, facts)
       end
 
       def decision_views(rows, through, last_only:)
@@ -97,13 +172,17 @@ module Pglpg
 
         by_claim = candidates.index_by(&:claim)
         selected = decision.evidence.map(&:citation).group_by(&:claim)
+        considered = decision.considered.each_with_object(Hash.new { |items, key| items[key] = [] }) do |(id, claim), items|
+          items[claim] << id
+        end
+        available = candidates.flat_map(&:assertions).index_by(&:assertion_id)
+        needed = decision.claims.flat_map { |claim| considered[claim] }.uniq - available.keys
+        @assertions.each_original(needed) { |assertion, _| available[assertion.assertion_id] = assertion }
+
         decision.claims.map do |claim|
           candidate = by_claim.fetch(claim)
-          sources = candidate.assertions.index_by(&:assertion_id)
-          originals = decision.considered.filter_map do |id, target|
-            next unless claim == target
-
-            original = sources[id] || @assertions.find(id) || raise(AccessDenied)
+          originals = considered[claim].filter_map do |id|
+            original = available.fetch(id) { raise AccessDenied }
             original unless original.stance == :refutes
           end
           links = selected.fetch(claim, []).freeze

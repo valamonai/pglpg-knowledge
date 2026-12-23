@@ -333,6 +333,22 @@ RSpec.describe Pglpg::Knowledge::PostgresResolutions do
     expect(pointers).to eq([changed.id.value, changed.id.value])
   end
 
+  it "rechecks selected citations when the decision policy changes their visibility" do
+    support
+    hidden = false
+    allow(library).to receive(:allowed_ids).and_wrap_original do |method, **args|
+      hidden && args[:kind] == :citations ? [] : method.call(**args)
+    end
+    allow(library).to receive(:resolve?) do
+      hidden = true
+      true
+    end
+
+    expect { accept }.to raise_error(knowledge::StaleReview)
+    expect(rows.count).to eq(0)
+    expect(pointers).to eq([nil, nil])
+  end
+
   it "rolls back audit failures, denied projections and mid-write access changes" do
     support
     before = totals

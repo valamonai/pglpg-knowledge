@@ -32,7 +32,10 @@ module Pglpg
         raise AdapterError, "expected provenance by AssertionId" unless inputs.is_a?(Hash)
 
         rows.filter_map do |row|
-          pairs = groups[row.id].select { |assertion, claim| inputs.key?(assertion.assertion_id) && matches?(row, claim) }
+          matches = {}
+          pairs = groups[row.id].select do |assertion, claim|
+            inputs.key?(assertion.assertion_id) && matches.fetch(claim) { matches[claim] = matches?(row, claim) }
+          end
           next if pairs.empty?
 
           candidates = pairs.group_by { |_, claim| claim.ref }.filter_map do |ref, group|

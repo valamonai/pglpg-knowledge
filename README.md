@@ -50,7 +50,7 @@ With compatible batch APIs in both dependencies and the standard keyed projectio
 
 ## Installing the 0.3.0 prerelease
 
-The package targets Ruby 4.0+, pglpg 0.6.x, pglpg-statements 0.2.1.pre.1 and PostgreSQL 18+ for persistence. Rails is optional. For a local build use the [clean installation procedure](docs/RELEASING.md).
+The package targets Ruby 4.0+, pglpg 0.6.x, pglpg-statements 0.2.1.pre.2 and PostgreSQL 18+ for persistence. Rails is optional. For a local build use the [clean installation procedure](docs/RELEASING.md).
 
 Two complete hosts share the PostgreSQL adapters and use different review rules. Each starts in an empty disposable database, indexes the queue, selects versioned citations, verifies a decision and rolls back.
 
@@ -74,3 +74,28 @@ gem build pglpg-knowledge.gemspec --strict
 ```
 
 MIT licensed. See [LICENSE](LICENSE).
+
+## Reading reviews in batches
+
+Use `session.review_with_history(id)` to read a review, its view, visible history
+and verified assertion pairs together. Pass `history: false` when history is
+unnecessary. For queues, `session.each_review_question` streams visible
+questions in descending ID order. `session.review_questions(ids)` rehydrates
+a bounded page of typed IDs. These queue items include provenance counts and
+authorized assertion pairs. Use the full reader for decisions and history.
+Keep all pairs inside the same authorized read. Submit commands with the
+original review token so the locked write can check current inputs again.
+
+`Pglpg::Knowledge::QueueSnapshot.build(session, audience:, revision:) { |item| ... }`
+retains only IDs that match the host predicate. The host must supply a nonempty
+audience key including project and viewer, and a callable returning a version
+string that changes transactionally with every permission, membership,
+decision, source and other eligibility change. Check `valid?(audience:, revision:)`
+against the current version before using size, page or following. Reauthorize
+page contents and fall back to live reads on any mismatch. Avoid this index
+for time-dependent permissions or when complete invalidation is unavailable.
+
+A permissions adapter can implement `with_assertion_read(**scope) { ... }`
+to batch source and entity checks during one verification phase. Yield once
+and discard temporary lookups in an ensure block, even on failure. Never
+share those lookups across policy callbacks, users or write phases.

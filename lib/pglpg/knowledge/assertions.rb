@@ -142,6 +142,10 @@ module Pglpg
         each_verified(ids, historical: nil, &block)
       end
 
+      def each_original(ids, &block)
+        each_verified(ids, historical: :original, &block)
+      end
+
       def each_reviewable(ids)
         return if ids.empty?
 
@@ -157,9 +161,18 @@ module Pglpg
         end
       end
 
-      def each_verified(ids, historical:)
+      def each_verified(ids, historical:, &block)
         return if ids.empty?
 
+        policy = @host.permissions
+        if policy.respond_to?(:with_assertion_read)
+          policy.with_assertion_read(**@scope) { verify_many(ids, historical:, &block) }
+        else
+          verify_many(ids, historical:, &block)
+        end
+      end
+
+      def verify_many(ids, historical:)
         allowed = @host.permissions.allowed_ids(**@scope, kind: :assertions, ids: ids.freeze)
         raise AccessDenied unless allowed.is_a?(Array) && (allowed - ids).empty?
 
@@ -168,20 +181,22 @@ module Pglpg
         rows.select! { |row| sources.key?(row.source_revision) }
         projection = @store.projection
         edges = projection.endpoints_many(@context, rows.map(&:id)) if projection.respond_to?(:endpoints_many)
+        statements = {}
         inputs = rows.filter_map do |row|
-          materialize(row)
+          materialize(row, statements:)
         rescue AccessDenied, InvalidRef
           nil
         end
         claims = {}
-        preload(inputs, edges, claims) if @batch && !historical && projection.instance_of?(KeyedEdges)
+        preload(inputs, edges, claims, historical) if @batch && projection.instance_of?(KeyedEdges)
+        identities = {}
         inputs.each do |assertion|
-          pair = visible_pair(assertion, sources[assertion.source_revision], edges, claims, historical)
+          pair = visible_pair(assertion, sources[assertion.source_revision], edges, claims, identities, historical)
           yield(*pair) if pair
         end
       end
 
-      private :each_verified
+      private :each_verified, :verify_many
 
       def reproject(id)
         write do |audit|
@@ -275,54 +290,50 @@ module Pglpg
         end
       end
 
-      def resolve(assertion, storage)
+      def resolve(assertion, storage, claims: {})
         target = @store.current_claim(assertion, **@scope)
         return Statements::Record.new(target, assertion.statement) if target == assertion.claim
         raise AccessDenied unless target.is_a?(Ref) && target.node? && target.graph == @graph.name
 
-        canonical!(storage, target)
+        record = claims.fetch(target) { claims[target] = canonical!(storage, target) }
+        record || raise(AccessDenied)
       end
 
-      # The keyed-edge query proves each target is canonical. Statements
-      # verifies the complete visible subject, object and qualifier paths.
-      # Keep at most one bounded reverse lookup for this read's lifetime.
-      def preload(inputs, edges, claims)
-        grouped = inputs.select do |item|
-          item.statement.value.is_a?(Ref) && edges[item.assertion_id.value.to_i] == [item.source, item.claim]
-        end.group_by { |item| [item.statement.property, item.statement.definition_version, item.statement.value] }
+      def preload(inputs, edges, claims, historical)
+        refs = inputs.each_with_object([]) do |item, result|
+          next unless edges[item.assertion_id.value.to_i] == [item.source, item.claim]
 
-        grouped.each do |key, items|
-          next if items.one? && key != @anchor
+          result << item.claim
+          result << historical.fetch(item.assertion_id) if historical.is_a?(Hash)
+        end.uniq
+        return if refs.size < 2
 
-          if key != @anchor
-            property, version, object = key
-            storage = Statements::GraphStorage.new(domain: @domain)
-            records = @vocabulary.for(@context, storage:).query(property, definition_version: version)
-            @anchored = records.where(value: object).limit([500, Pglpg.configuration.max_rows].min).index_by(&:ref)
-            @anchor = key
-          end
-          items.each { |item| claims[item.claim] = @anchored[item.claim] if @anchored.key?(item.claim) }
-        end
+        storage = Statements::GraphStorage.new(domain: @domain)
+        records = storage.find_canonical_many(@context, refs, vocabulary: @vocabulary)
+        refs.each { |ref| claims[ref] = records[ref] }
       end
 
-      def visible_pair(assertion, source, edges, claims, historical)
+      def visible_pair(assertion, source, edges, claims, identities, historical)
         return unless source.respond_to?(:ref) && source.ref == assertion.source
 
         storage, = projection(source)
         if edges
           return unless edges[assertion.assertion_id.value.to_i] == [assertion.source, assertion.claim]
 
-          original = claims[assertion.claim] ||= canonical!(storage, assertion.claim)
-          verify_identity!(assertion, original)
+          original = claims.fetch(assertion.claim) { claims[assertion.claim] = canonical!(storage, assertion.claim) }
+          raise AccessDenied unless original
+          verify_identity!(assertion, original, identities:)
         else
           return unless @context.find(source.ref)
 
-          verify!(assertion, storage)
+          original = verify!(assertion, storage)
         end
-        return [assertion, resolve(assertion, storage)] unless historical
+        return [assertion, resolve(assertion, storage, claims:)] unless historical
+        return [assertion, original] if historical == :original
 
         target = historical.fetch(assertion.assertion_id)
-        [assertion, claims[target] ||= canonical!(storage, target)]
+        record = claims.fetch(target) { claims[target] = canonical!(storage, target) }
+        [assertion, record] if record
       rescue AccessDenied, InvalidRef
         nil
       end
@@ -452,11 +463,13 @@ module Pglpg
         materialize(row)
       end
 
-      def materialize(row)
+      def materialize(row, statements: {})
+        encoded = row.statement_json
+        statement = statements.fetch(encoded) { statements[encoded] = Statements::Codec.load(encoded, vocabulary: @vocabulary) }
         Assertion.new(
           assertion_id: AssertionId.new(row.id), source_revision: -row.source_revision,
           source: @graph.ref(:node, row.source_id), claim: @graph.ref(:node, row.claim_id),
-          statement: Statements::Codec.load(row.statement_json, vocabulary: @vocabulary),
+          statement:,
           fields: row.fields.map { |field| -field }.freeze, mapping: -row.mapping, actor_id: -row.actor_id,
           activity: -row.activity, extractor: -row.extractor, created_at: row.created_at.dup.freeze,
           event_at: row.event_at&.dup&.freeze, observed_through: row.observed_through&.dup&.freeze,
@@ -484,14 +497,16 @@ module Pglpg
         endpoints = @store.projection.endpoints(@context, assertion.assertion_id)
         raise AccessDenied unless endpoints == [assertion.source, assertion.claim]
 
-        verify_identity!(assertion, canonical!(storage, assertion.claim))
+        record = canonical!(storage, assertion.claim)
+        verify_identity!(assertion, record)
+        record
       end
 
-      def verify_identity!(assertion, record)
-        unless @vocabulary.identity_key(record.statement, domain: @domain) ==
-               @vocabulary.identity_key(assertion.statement, domain: @domain)
-          raise AccessDenied
+      def verify_identity!(assertion, record, identities: {})
+        original, recorded = [assertion.statement, record.statement].map do |statement|
+          identities.fetch(statement) { identities[statement] = @vocabulary.identity_key(statement, domain: @domain) }
         end
+        raise AccessDenied unless original == recorded
       end
     end
     private_constant :Assertions

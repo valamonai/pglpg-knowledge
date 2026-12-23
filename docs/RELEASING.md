@@ -14,7 +14,7 @@ PGLPG_KNOWLEDGE_DATABASE_URL=postgresql:///knowledge_test bundle exec rspec --or
 PGLPG_KNOWLEDGE_DATABASE_URL=postgresql:///knowledge_consumer_test script/check-package
 ```
 
-The isolated consumer installs core 0.6.0, the bundled Statements 0.2.1.pre.1 archive and the locally built Knowledge candidate. Both dependency archives are checked by SHA-256. The candidate requires a fresh schema including observation columns, assessment storage and ordered evidence positions. Follow the assertion and decision adapter setup before writing data.
+The isolated consumer installs core 0.6.0, the bundled Statements 0.2.1.pre.2 archive and the locally built Knowledge candidate. Both dependency archives are checked by SHA-256. The candidate requires a fresh schema including observation columns, assessment storage and ordered evidence positions. Follow the assertion and decision adapter setup before writing data.
 
 The verifier checks the manifest against tracked paths, dependencies, MFA metadata and the package checksum. It keeps the same Ruby interpreter, requires both entry points, runs the installed examples without Rails, installs RSpec separately and runs the copied suite against the installed library and examples. An empty or pending suite fails the check. The outputs in `pkg/` include the archive, SHA-256 file and installed test report.
 

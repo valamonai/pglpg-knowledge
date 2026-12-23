@@ -32,7 +32,7 @@ export BUNDLE_DISABLE_SHARED_GEMS=true
 cat > Gemfile <<GEMS
 source "https://rubygems.org"
 gem "pglpg", "0.6.0"
-gem "pglpg-statements", "0.2.1.pre.1"
+gem "pglpg-statements", "0.2.1.pre.2"
 gem "pglpg-knowledge", "$version"
 GEMS
 BUNDLE_NO_PRUNE=true bundle install --retry 3 "$@"
@@ -40,7 +40,7 @@ cmp "$archive" "vendor/cache/$(basename "$archive")"
 ruby -rdigest - <<'RUBY'
 {
   "pglpg-0.6.0" => "04146edb6146aaa8f7b9c5dd4defbf9469eceb63f8bf3c92afd553e0868bc16a",
-  "pglpg-statements-0.2.1.pre.1" => "6d14da58c21350f71ec3382c622c34afb898921aa1d9911d189cfd03d7e798eb"
+  "pglpg-statements-0.2.1.pre.2" => "fdf360eb79f0cf25561f401d5b71796beaa503310a3b600648ee82904a8d8ab7"
 }.each do |name, expected|
   actual = Digest::SHA256.file("vendor/cache/#{name}.gem").hexdigest
   abort "unexpected registry archive for #{name}" unless actual == expected
@@ -52,7 +52,7 @@ require "rbconfig"
 abort "consumer switched Ruby interpreters" unless File.identical?(RbConfig.ruby, ARGV.fetch(1))
 require "pglpg-knowledge"
 require "pglpg/knowledge"
-expected = { "pglpg" => "0.6.0", "pglpg-statements" => "0.2.1.pre.1", "pglpg-knowledge" => ARGV.fetch(0) }
+expected = { "pglpg" => "0.6.0", "pglpg-statements" => "0.2.1.pre.2", "pglpg-knowledge" => ARGV.fetch(0) }
 expected.each do |name, version|
   spec = Gem.loaded_specs.fetch(name)
   abort "wrong #{name}" unless spec.version.to_s == version

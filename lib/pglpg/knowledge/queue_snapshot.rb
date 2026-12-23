@@ -1,0 +1,54 @@
+# frozen_string_literal: true
+
+module Pglpg
+  module Knowledge
+    # A host can retain the order of a fully authorized enumeration if it
+    # supplies a transactional version for every input to that enumeration.
+    # Never retain evidence or decide current visibility from an ID alone.
+    class QueueSnapshot
+      def self.build(session, audience:, revision:, &eligible)
+        raise ArgumentError unless eligible && revision.respond_to?(:call)
+
+        token = revision.call
+        raise AccessDenied unless token.is_a?(String) && !token.empty?
+
+        ids = session.each_review_question.filter_map do |item|
+          item.question.id if eligible.call(item)
+        end
+        raise StaleReview unless revision.call == token
+
+        new(ids, audience, token)
+      end
+
+      def initialize(ids, audience, token)
+        raise ArgumentError unless audience.is_a?(String) && !audience.empty?
+        raise ArgumentError unless ids.each_cons(2).all? { |left, right| left.value > right.value }
+
+        @ids = ids.freeze
+        @audience = -audience
+        @token = -token
+        freeze
+      end
+      private_class_method :new
+
+      def valid?(audience:, revision:)
+        @audience == audience && @token == revision
+      end
+
+      def size = @ids.size
+
+      def page(offset:, limit:)
+        raise ArgumentError unless offset.is_a?(Integer) && offset >= 0 && limit.is_a?(Integer) && (1..500).cover?(limit)
+
+        @ids.slice(offset, limit) || []
+      end
+
+      def following(id)
+        raise ArgumentError unless id.is_a?(QuestionId)
+
+        index = @ids.bsearch_index { |item| item.value <= id.value }
+        index && @ids[index] == id ? @ids[index + 1] : @ids.first
+      end
+    end
+  end
+end

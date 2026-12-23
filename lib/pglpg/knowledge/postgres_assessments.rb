@@ -56,8 +56,12 @@ module Pglpg
       end
 
       def history(id, context:, **partition)
+        history_many([id], context:, **partition)
+      end
+
+      def history_many(ids, context:, **partition)
         connection(context)
-        @model.where(**partition, assertion_id: id.value).order(:id)
+        @model.where(**partition, assertion_id: ids.map(&:value)).order(:id)
       end
 
       private

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.2 (2026-12-23)
+
+Batch canonical graph verification, visible review questions, history and assessments within a single read. No schema changes.
+
 ## 0.3.0.pre.1 (2026-12-23)
 
 Add observation metadata, individual assertion assessments and ordered decision evidence. Use the matching Statements prerelease and fresh PostgreSQL stores.

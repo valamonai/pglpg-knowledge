@@ -55,6 +55,24 @@ module Pglpg
         end
       end
 
+      def history_many(ids)
+        raise ArgumentError, "expected an array of assertion IDs" unless ids.is_a?(Array)
+        ids.each { |id| check_id!(id) }
+
+        @store.transaction(@context) do
+          requested = ids.map(&:value).to_set
+          rows = @store.history_many(ids.uniq, context: @context, **@partition)
+                       .select { |row| requested.include?(row.assertion_id.to_s) }
+          next {}.freeze if rows.empty?
+
+          with_history = rows.map { |row| AssertionId.new(row.assertion_id) }.uniq
+          visible_ids = Set.new
+          @assertions.each_original(with_history) { |assertion, _| visible_ids << assertion.assertion_id.value }
+          granted = rows.select { |row| visible_ids.include?(row.assertion_id.to_s) }
+          visible(granted).group_by(&:assertion_id).transform_values(&:freeze).freeze
+        end
+      end
+
       def current(id)
         check_id!(id)
         @store.transaction(@context) do

@@ -142,10 +142,28 @@ module Pglpg
         candidates = current.question.candidates.to_h { |item| [item.claim, item.statement] }
         statements = claims.map { |claim| candidates.fetch(claim) { raise AccessDenied } }
         statements.each do |statement|
-          result = @session.validate(statement, stage: :acceptance, accepted: statements - [statement], citation_ids: ids)
+          others = statements - [statement]
+          result = if current.is_a?(Review)
+                     validate_review_selection(statement, others, selected, candidates)
+                   else
+                     @session.validate(statement, stage: :acceptance, accepted: others, citation_ids: ids)
+                   end
           raise InvalidDecision, "selection failed: #{result.errors.map(&:rule).join(', ')}" unless result.valid?
         end
         selected
+      end
+
+      def validate_review_selection(statement, others, citations, candidates)
+        # The locked review already verified all supplying assertions, references
+        # and citation projections. The second snapshot checks them again after policy.
+        vocabulary = @registry.vocabulary
+        builder = vocabulary.for(@context)
+        Validator.new(@registry, builder, :acceptance).validate(statement, accepted: others) do |input|
+          key = vocabulary.identity_key(input, domain: @domain)
+          citations.any? do |citation|
+            citation.stance == :supports && vocabulary.identity_key(candidates.fetch(citation.claim), domain: @domain) == key
+          end
+        end
       end
     end
     private_constant :Resolutions
