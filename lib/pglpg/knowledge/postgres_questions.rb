@@ -334,16 +334,24 @@ module Pglpg
       end
 
       def eligible(rows, assertions, review, **scope)
-        members = @memberships.where(question_id: rows.map(&:id)).index_by(&:id)
-        links = @contributions.where(membership_id: members.keys).order(:assertion_id).pluck(:assertion_id, :membership_id)
-        by_id = links.to_h { |id, member| [AssertionId.new(id), members.fetch(member)] }
+        return [] if rows.empty?
+
+        contributions = @contributions.arel_table
+        membership_rows = @memberships.where(question_id: rows.map(&:id)).select(:id, :question_id, :claim_id)
+        # Use the model's attribute types when plucking from the scoped subquery.
+        members = @memberships.arel_table.alias("eligible_memberships")
+        join = contributions.join(membership_rows.arel.as(members.name))
+                            .on(contributions[:membership_id].eq(members[:id])).join_sources
+        links = @contributions.joins(join).order(contributions[:assertion_id])
+                              .pluck(contributions[:assertion_id], members[:question_id], members[:claim_id])
+        by_id = links.to_h { |id, question_id, claim_id| [AssertionId.new(id), [question_id, claim_id]] }
         groups = Hash.new { |h, k| h[k] = [] }
         assertions.each_reviewable(by_id.keys) do |assertion, claim|
-          member = by_id.fetch(assertion.assertion_id)
-          next unless member.claim_id == claim.ref.id && current?(assertion, **scope)
+          question_id, claim_id = by_id.fetch(assertion.assertion_id)
+          next unless claim_id == claim.ref.id && current?(assertion, **scope)
 
           yield assertion if block_given?
-          groups[member.question_id] << [assertion, claim]
+          groups[question_id] << [assertion, claim]
         end
         review.build(rows, groups)
       end

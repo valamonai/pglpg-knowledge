@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.6 (2026-12-23)
+
+Read eligible contributions and their scoped membership keys in one query.
+
 ## 0.3.0.pre.5 (2026-12-23)
 
 Allow a bounded immutable handoff of verified draft inputs to an independently authorized submission.
