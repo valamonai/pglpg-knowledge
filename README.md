@@ -147,3 +147,28 @@ a new live version callback. The host must track all eligibility dependencies
 across requests, including policy changes. Never accept a checkpoint from a
 client. Discard it if the viewer or policy cannot be reauthorized. The ordinary
 reader runs on a miss. Only use stable graph, registry and viewer keys.
+
+## Tracking changes for a cached snapshot
+
+`Pglpg::Knowledge::PostgresChangeJournal` stores batches of affected keys in
+PostgreSQL. The application chooses the dependencies to track and supplies
+triggers that call the journal's `append_function` with a change kind and a
+`text[]` of affected keys. Pass the reserved kind `invalidate` when a change
+requires rebuilding the snapshot.
+
+```ruby
+journal = Pglpg::Knowledge::PostgresChangeJournal.new(name: "review_changes", change_limit: 256)
+connection.transaction { journal.install(connection) }
+```
+
+Use `revision(connection)` as the snapshot token. A revision read closes the
+current batch for subsequent writes on that connection. It does not persist
+any data and works in a read-only transaction. Journal writes and token changes
+roll back with their originating writes, including within savepoints.
+
+During refresh, read the current token, the result of
+`impacts(connection, from: old_token, to: current_token)`, and the affected data
+in the same consistent database snapshot. The result contains distinct keys
+grouped by change kind. A `nil` result calls for rebuilding or using the live
+reader. The journal tracks changes only. The application remains responsible
+for authorizing each audience and reading current data.

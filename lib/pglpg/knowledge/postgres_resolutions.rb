@@ -151,12 +151,16 @@ module Pglpg
         ids, nodes, flags = [], [], []
         candidates.each do |candidate|
           selected = claims.include?(candidate.claim)
-          excluded = candidate.refutation_ids.to_set
           node = Integer(candidate.claim.id)
-          candidate.observation_ids.each do |key|
+          candidate.assertion_ids.each do |key|
             ids << Integer(key.value, 10)
             nodes << node
-            flags << (selected && !excluded.include?(key))
+            flags << selected
+          end
+          candidate.refutation_ids.each do |key|
+            ids << Integer(key.value, 10)
+            nodes << node
+            flags << false
           end
         end
         return if ids.empty?

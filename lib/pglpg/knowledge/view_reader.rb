@@ -141,8 +141,7 @@ module Pglpg
           ConflictView.new(question.id, claims.fetch(left), claims.fetch(right))
         end.freeze
 
-        ids = pointer_ids(row)
-        records = visible(row, ids, current: current_inputs(question), evidence: citations.index_by(&:id))
+        records = current_records(row, question, citations)
         latest, effective = pointers(question, row, records)
         facts = facts_for(effective, candidates)
         ReviewView.new(apply(question, latest, effective), candidates, conflicts, latest, effective, facts)

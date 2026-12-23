@@ -57,9 +57,9 @@ jobs:
       - name: Verify installed examples and rerun the suite outside the checkout
         env:
           PGPASSWORD: postgres
-          PGLPG_KNOWLEDGE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/knowledge_consumer
+          PGLPG_KNOWLEDGE_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/knowledge_consumer_test
         run: |
-          createdb -h 127.0.0.1 -U postgres knowledge_consumer
+          createdb -h 127.0.0.1 -U postgres knowledge_consumer_test
           script/check-package
           (cd pkg && sha256sum --check *.gem.sha256)
       - name: Retain candidate and test results

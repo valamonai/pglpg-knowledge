@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.8 (2026-12-23)
+
+Add optional PostgreSQL change batches for incremental snapshot refresh. Reuse graph references within authorized reads and reduce allocations during locked review and resolution.
+
 ## 0.3.0.pre.7 (2026-12-23)
 
 Reuse freshly inserted assertion, contribution and question rows in PostgreSQL. Preserve scoped reads, retry lookups and locks for existing contributions.

@@ -119,7 +119,7 @@ module Pglpg
         source = source!(assertion.source_revision)
         raise AccessDenied unless source.ref == assertion.source
 
-        storage, = projection(source)
+        storage, = projection(source, read: true)
         verify!(assertion, storage)
         return assertion unless current
 
@@ -182,8 +182,9 @@ module Pglpg
         projection = @store.projection
         edges = projection.endpoints_many(@context, rows.map(&:id)) if projection.respond_to?(:endpoints_many)
         statements = {}
+        refs = {}
         inputs = rows.filter_map do |row|
-          materialize(row, statements:)
+          materialize(row, statements:, refs:)
         rescue AccessDenied, InvalidRef
           nil
         end
@@ -316,7 +317,7 @@ module Pglpg
       def visible_pair(assertion, source, edges, claims, identities, historical)
         return unless source.respond_to?(:ref) && source.ref == assertion.source
 
-        storage, = projection(source)
+        storage, = projection(source, read: true)
         if edges
           return unless edges[assertion.assertion_id.value.to_i] == [assertion.source, assertion.claim]
 
@@ -463,13 +464,16 @@ module Pglpg
         materialize(row)
       end
 
-      def materialize(row, statements: {})
+      def materialize(row, statements: {}, refs: {})
         encoded = row.statement_json
         statement = statements.fetch(encoded) { statements[encoded] = Statements::Codec.load(encoded, vocabulary: @vocabulary) }
+        source_id = row.source_id
+        claim_id = row.claim_id
+        source = refs.fetch(source_id) { refs[source_id] = @graph.ref(:node, source_id) }
+        claim = refs.fetch(claim_id) { refs[claim_id] = @graph.ref(:node, claim_id) }
         Assertion.new(
           assertion_id: AssertionId.new(row.id), source_revision: -row.source_revision,
-          source: @graph.ref(:node, row.source_id), claim: @graph.ref(:node, row.claim_id),
-          statement:,
+          source:, claim:, statement:,
           fields: row.fields.map { |field| -field }.freeze, mapping: -row.mapping, actor_id: -row.actor_id,
           activity: -row.activity, extractor: -row.extractor, created_at: row.created_at.dup.freeze,
           event_at: row.event_at&.dup&.freeze, observed_through: row.observed_through&.dup&.freeze,
@@ -479,8 +483,15 @@ module Pglpg
         raise AccessDenied, "assertion unavailable", cause: nil
       end
 
-      def projection(source)
+      def projection(source, read: false)
         attrs = @store.attributes(**@scope, source:)
+        if read && attrs.instance_of?(Hash) && attrs.empty?
+          return @default_projection ||= begin
+            storage = Statements::GraphStorage.new(domain: @domain)
+            [@vocabulary.for(@context, storage:), {}.freeze].freeze
+          end
+        end
+
         storage = Statements::GraphStorage.new(domain: @domain, node_attrs: attrs.fetch(:claim, {}),
                                                edge_attrs: attrs.fetch(:links, {}))
         [@vocabulary.for(@context, storage:), attrs.fetch(:assertion, {})]
@@ -503,10 +514,11 @@ module Pglpg
       end
 
       def verify_identity!(assertion, record, identities: {})
-        original, recorded = [assertion.statement, record.statement].map do |statement|
-          identities.fetch(statement) { identities[statement] = @vocabulary.identity_key(statement, domain: @domain) }
-        end
-        raise AccessDenied unless original == recorded
+        original = assertion.statement
+        recorded = record.statement
+        original_key = identities[original] ||= @vocabulary.identity_key(original, domain: @domain)
+        recorded_key = identities[recorded] ||= @vocabulary.identity_key(recorded, domain: @domain)
+        raise AccessDenied unless original_key == recorded_key
       end
     end
     private_constant :Assertions
