@@ -43,6 +43,20 @@ RSpec.describe Pglpg::Knowledge::PostgresAssessments do
     expect(reader.confirmed_assertions([item.assertion_id])).to be_empty
   end
 
+  it "keeps the last verdict while evidence requests open and close" do
+    item = record(stance: :supports)
+    ids = [item.assertion_id]
+    assess(item, :confirmed)
+    %i[request_evidence unverified].each do |status|
+      assessment = assess(item, status)
+      expect(reader.assertion_assessment(item.assertion_id)).to eq(assessment)
+      expect(reader.confirmed_assertions(ids).keys).to eq(ids)
+    end
+    assess(item, :rejected)
+    assess(item, :request_evidence)
+    expect(reader.confirmed_assertions(ids)).to be_empty
+  end
+
   it "keeps append-only assessment history and returns confirmed assertions independently" do
     first = record(stance: :supports)
     second = record(source_revision: add_card("second"), stance: :supports)
@@ -60,6 +74,9 @@ RSpec.describe Pglpg::Knowledge::PostgresAssessments do
     expect(reader.confirmed_assertions([first.assertion_id, second.assertion_id, unreviewed.assertion_id])).to(
       eq(second.assertion_id => second)
     )
+    pair = reader.confirmed_assertion_claims([first.assertion_id, second.assertion_id]).fetch(second.assertion_id)
+    expect(pair.first).to eq(second)
+    expect(pair.last.ref).to eq(second.claim)
     expect(events.where(action: "assertion_assessed").count).to eq(3)
     expect do
       db.transaction(requires_new: true) { AssessmentRow.find(accepted.id.value).update!(status: "rejected") }

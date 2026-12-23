@@ -128,3 +128,5 @@ Use [evidence impact](PROVENANCE.md) to find decisions that explicitly selected 
 ## Repair
 
 Reserve `permissions.rebuild_resolutions?(context:, project:, question_id:)` for trusted operators. Calling `session.rebuild_resolutions(question_id)` locks the question and replays its entire ordered history, including decisions hidden from the operator's ordinary review view. It repairs only the latest and effective pointers. A revocation leaves no accepted answer. Repairs increment the lock version and emit `:resolution_pointers_rebuilt` only when a pointer changes.
+
+Use `accepted_facts(limit: 50, offset: 0)` to page over visible facts. Increase the offset by the number returned while `overflow?` is true. Keep all pages in one repeatable-read transaction. The offset counts results after authorization and filtering.

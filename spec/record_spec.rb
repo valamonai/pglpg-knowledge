@@ -32,6 +32,11 @@ RSpec.describe "Recording assertions" do
     first = record
     other = record(source_revision: add_card("card-2"))
     alternative = record(statement: count(3), source_revision: add_card("card-3"))
+    batch = reader.assertion_claims([first.assertion_id, other.assertion_id, first.assertion_id])
+    expect(batch.keys).to match_array([first.assertion_id, other.assertion_id])
+    expect(batch[first.assertion_id].last.ref).to eq(first.claim)
+    expect(batch[other.assertion_id].first).to eq(other)
+    expect { reader.assertion_claims([first.assertion_id] * 501) }.to raise_error(ArgumentError)
     expect(first.claim).to eq(other.claim)
     expect(first.claim).not_to eq(alternative.claim)
     expect(totals).to eq([3, 3, 2, 3])

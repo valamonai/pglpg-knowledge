@@ -54,6 +54,20 @@ module Pglpg
       end
 
       def assertion(id) = assertions.find(id)
+      # Verify the original record and current target together. A batch does
+      # not grant access to hidden assertions or expose their positions.
+      def assertion_claims(ids)
+        unless ids.is_a?(Array) && ids.size <= 500 && ids.all?(AssertionId)
+          raise ArgumentError, "expected up to 500 assertion IDs"
+        end
+
+        result = {}
+        assertions(batch: true).each_current(ids.uniq) do |item, current|
+          result[item.assertion_id] = [item, current].freeze
+        end
+        result.freeze
+      end
+
       def current_claim(id) = assertions.find(id, current: true)
       def reproject(id) = assertions.reproject(id)
 
@@ -112,11 +126,11 @@ module Pglpg
         end
       end
 
-      def accepted_facts(subjects: nil, property: nil, question_ids: nil, object: nil, limit: 50)
+      def accepted_facts(subjects: nil, property: nil, question_ids: nil, object: nil, limit: 50, offset: 0)
         raise ConfigurationError, "configure a resolution store" unless @host.resolutions
 
         reader = AcceptedFacts.new(self, @host, @domain, @scope, assertions(batch: true), citations, @registry)
-        reader.page(subjects:, property:, question_ids:, object:, limit:)
+        reader.page(subjects:, property:, question_ids:, object:, limit:, offset:)
       end
 
       def review(question_id) = resolutions.review(question_id)

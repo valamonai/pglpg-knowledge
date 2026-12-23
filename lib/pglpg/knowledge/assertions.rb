@@ -147,7 +147,7 @@ module Pglpg
 
         store = @host.assessments
         rejected = if store
-                     store.latest(ids, context: @context, **@partition)
+                     store.verdicts(ids, context: @context, **@partition)
                           .filter_map { |row| AssertionId.new(row.assertion_id) if row.status == "rejected" }
                    else
                      []

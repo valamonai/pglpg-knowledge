@@ -102,3 +102,7 @@ For consolidation, pass `redirects:` as a callable receiving `assertion:`, `cont
 With [question indexing](QUESTIONS.md) enabled, replay also reconciles the contribution of the original assertion against its current revision status and destination.
 
 A different projection can implement `insert(context, assertion, attrs:)` and `endpoints(context, id)` returning a visible pair of refs or nil. The [comparison](PROJECTIONS.md) uses this boundary to test an assertion-node representation.
+
+An evidence request and its clearance change the latest assessment. They preserve the previous substantive verdict for support and confirmed assertion reads.
+
+Use `session.assertion_claims(ids)` for up to 500 assertion IDs. Each authorized pair contains the original observation and its verified current statement record. Use a read snapshot when combining pages.

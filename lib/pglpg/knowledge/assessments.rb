@@ -69,7 +69,7 @@ module Pglpg
         ids.each { |id| check_id!(id) }
 
         @store.transaction(@context) do
-          rows = @store.latest(ids.uniq, context: @context, **@partition)
+          rows = @store.verdicts(ids.uniq, context: @context, **@partition)
           inputs = {}
           @assertions.each_current(ids.uniq) do |assertion, claim|
             next if assertion.stance == :refutes

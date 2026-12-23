@@ -12,8 +12,9 @@ module Pglpg
       MAX = 500
       BATCH = 50
 
-      def page(subjects:, property:, question_ids:, object:, limit:)
+      def page(subjects:, property:, question_ids:, object:, limit:, offset:)
         raise ArgumentError, "expected limit in 1..#{MAX}" unless limit.is_a?(Integer) && limit.between?(1, MAX)
+        raise ArgumentError, "expected a nonnegative offset" unless offset.is_a?(Integer) && offset >= 0
         raise ArgumentError, "expected an object node" if !object.nil? && !node?(object)
 
         selection = selector(subjects, property, question_ids)
@@ -30,6 +31,10 @@ module Pglpg
             @host.questions.fact_rows(context: @context, domain: @domain, size: BATCH, **selection) do |rows|
               each_fact(rows) do |fact|
                 next if object && fact.value != object
+                if offset.positive?
+                  offset -= 1
+                  next
+                end
 
                 facts << fact
                 break if facts.size > limit

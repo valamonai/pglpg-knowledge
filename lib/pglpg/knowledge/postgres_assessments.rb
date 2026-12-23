@@ -49,6 +49,12 @@ module Pglpg
               .order(:assertion_id, id: :desc)
       end
 
+      # Evidence requests and clearing them change the review queue only.
+      # Apply the predicate before DISTINCT ON so the last verdict stands.
+      def verdicts(ids, **scope)
+        latest(ids, **scope).where.not(status: %w[request_evidence unverified])
+      end
+
       def history(id, context:, **partition)
         connection(context)
         @model.where(**partition, assertion_id: id.value).order(:id)
