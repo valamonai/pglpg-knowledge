@@ -99,8 +99,32 @@ module Pglpg
         Entry = Data.define(:key, :stamp, :questions, :sources)
         private_constant :Entry
 
-        def initialize(&version)
+        def initialize(checkpoint: nil, &version)
+          raise ArgumentError unless checkpoint.nil? || checkpoint.is_a?(Entry)
+
+          @entry = checkpoint
           @version = version
+        end
+
+        # A short-lived in-process handoff between a verified draft and
+        # submission. Retain no row, session, policy callback or review token.
+        # The next reader still needs an exact key and live eligibility stamp.
+        def checkpoint(limit:)
+          entry = @entry
+          return unless entry && entry.sources.size <= limit
+
+          # Rails zoned timestamps can retain mutable time zone internals.
+          # Preserve the instant with an independent frozen UTC value.
+          pins = entry.sources.transform_values do |item|
+            next item if Ractor.shareable?(item) || !item.is_a?(Assertion)
+
+            times = item.to_h.slice(:created_at, :observed_at, :event_at, :observed_through)
+            item.with(**times.transform_values { |time| time&.to_time&.getutc&.freeze })
+          end
+          questions, sources, stamp = Ractor.make_shareable([entry.questions, pins, entry.stamp], copy: true)
+          Entry.new(entry.key.freeze, stamp, questions, sources)
+        rescue Ractor::Error, TypeError
+          nil
         end
 
         def fetch(row, context:, project:, domain:, registry:)

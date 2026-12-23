@@ -138,3 +138,12 @@ the token again after policy callbacks and before writing.
 the same audience and starting revision. Rebuild or use live reads when the
 host cannot enumerate every dependency change. The supplied block classifies
 each newly authorized question, including those previously absent.
+
+For a short-lived draft, `inputs.checkpoint(limit:)` returns an optional
+in-process copy of the authorized question inputs. It excludes review tokens,
+rows, sessions and callbacks. Hold it only in a trusted process, bound to the
+same viewer and draft, and supply it as `checkpoint:` to a new reader with
+a new live version callback. The host must track all eligibility dependencies
+across requests, including policy changes. Never accept a checkpoint from a
+client. Discard it if the viewer or policy cannot be reauthorized. The ordinary
+reader runs on a miss. Only use stable graph, registry and viewer keys.

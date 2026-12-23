@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.5 (2026-12-23)
+
+Allow a bounded immutable handoff of verified draft inputs to an independently authorized submission.
+
 ## 0.3.0.pre.4 (2026-12-23)
 
 Look up lock suppliers by resolution ID before comparing historical assertions to current membership.

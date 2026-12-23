@@ -33,6 +33,18 @@ RSpec.describe Pglpg::Knowledge::PostgresQuestions::ReviewInputs do
     expect(reused.rows.fetch(row.id)).to equal(current)
   end
 
+  it "resumes bounded immutable inputs only after checking a new live version" do
+    fetch { verified }
+    expect(cache.checkpoint(limit: 0)).to be_nil
+    checkpoint = cache.checkpoint(limit: 1)
+    expect(checkpoint).not_to be_nil
+    resumed = described_class.new(checkpoint:) { 1 }
+    args = { context:, project: :collection, domain: "main", registry: }
+    expect(resumed.fetch(row, **args) { raise "unexpected miss" }.sources).to be_frozen
+    changed = described_class.new(checkpoint:) { 2 }
+    expect(changed.fetch(row, **args) { verified(:changed) }.questions.values).to eq([:changed])
+  end
+
   it "misses for a different viewer or temporal scope" do
     fetch { verified }
     other_viewer = Pglpg::Context.new(graph, :visitor)
