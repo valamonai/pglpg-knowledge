@@ -133,9 +133,9 @@ module Pglpg
         position = @rows.where(question_id: question.id.value).maximum(:position).to_i + 1
         id = SecureRandom.uuid
         inputs = question.candidates.flat_map do |candidate|
-          candidate.assertion_ids.map do |assertion_id|
+          candidate.observation_ids.map do |assertion_id|
             { resolution_id: id, assertion_id: assertion_id.value.to_i, claim_id: candidate.claim.id,
-              accepted: claims.include?(candidate.claim) }
+              accepted: claims.include?(candidate.claim) && !candidate.refutation_ids.include?(assertion_id) }
           end
         end
         @considered.insert_all!(inputs)

@@ -140,7 +140,7 @@ module Pglpg
       def recorded_question(row, pairs, context:, project:, domain:, registry:)
         review = QuestionReview.new(registry, domain, @provenance, nil, context:, project:)
         question = review.build([row], { row.id => pairs.values }).first
-        question if question && question.candidates.sum { |candidate| candidate.assertion_ids.size } == pairs.size
+        question if question && question.candidates.sum { |candidate| candidate.observation_ids.size } == pairs.size
       end
 
       # Membership alone cannot distinguish retirement from lost visibility.
@@ -266,7 +266,7 @@ module Pglpg
         links = @contributions.where(membership_id: members.keys).order(:assertion_id).pluck(:assertion_id, :membership_id)
         by_id = links.to_h { |id, member| [AssertionId.new(id), members.fetch(member)] }
         groups = Hash.new { |h, k| h[k] = [] }
-        assertions.each_supporting(by_id.keys) do |assertion, claim|
+        assertions.each_reviewable(by_id.keys) do |assertion, claim|
           member = by_id.fetch(assertion.assertion_id)
           next unless member.claim_id == claim.ref.id && current?(assertion, **scope)
 

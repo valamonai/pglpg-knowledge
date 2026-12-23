@@ -142,7 +142,7 @@ module Pglpg
         each_verified(ids, historical: nil, &block)
       end
 
-      def each_supporting(ids)
+      def each_reviewable(ids)
         return if ids.empty?
 
         store = @host.assessments
@@ -153,7 +153,7 @@ module Pglpg
                      []
                    end
         each_current(ids - rejected) do |assertion, claim|
-          yield assertion, claim unless assertion.stance == :refutes
+          yield assertion, claim
         end
       end
 

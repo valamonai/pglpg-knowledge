@@ -99,6 +99,21 @@ RSpec.describe Pglpg::Knowledge::PostgresResolutions do
   def graph_count(type) = context.match.node(:node, type).count
   def targets(ref, type) = context.match.node(:r, ref:).out(type, :n).return(:n).to_a.map { |r| r.fetch(:n).ref }
 
+  it "reopens for a refutation and pins it without accepting it as support" do
+    def library.record_observation?(...) = record?(...)
+    accept
+    source = context.insert_node(:SourceRevision)
+    library.sources["challenge"] = CitationExample::Source.new(source, 1)
+    objection = session.record(statement: first.statement, source_revision: "challenge", fields: %w[gallery],
+                               stance: :refutes, mapping: "location/v1", activity: "import", extractor: "inventory/v1")
+    expect(question).to be_pending
+    expect(question.candidates.first.assertion_ids).to eq([first.assertion_id])
+    result = decide(:reaffirm, claims: [first.claim], ids: [support.id], reason: "Verified catalogue")
+    expect(result.assertion_ids).to contain_exactly(first.assertion_id, objection.assertion_id)
+    expect(considered.find_by!(assertion_id: objection.assertion_id.value).accepted).to be(false)
+    expect(question).not_to be_pending
+  end
+
   it "pins the full considered set separately from the selected supporting citations" do
     support
     other

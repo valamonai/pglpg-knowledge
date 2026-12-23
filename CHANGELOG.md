@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.1.pre.5 (2026-12-23)
+## 0.3.0.pre.1 (2026-12-23)
 
 Add observation metadata, individual assertion assessments and ordered decision evidence. Use the matching Statements prerelease and fresh PostgreSQL stores.
 

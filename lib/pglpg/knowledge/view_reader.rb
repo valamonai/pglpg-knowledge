@@ -103,7 +103,8 @@ module Pglpg
           originals = decision.considered.filter_map do |id, target|
             next unless claim == target
 
-            sources[id] || @assertions.find(id) || raise(AccessDenied)
+            original = sources[id] || @assertions.find(id) || raise(AccessDenied)
+            original unless original.stance == :refutes
           end
           links = selected.fetch(claim, []).freeze
           AcceptedFact.new(decision.question_id, claim, candidate.statement, originals.freeze, links, decision)

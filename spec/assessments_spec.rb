@@ -93,6 +93,8 @@ RSpec.describe Pglpg::Knowledge::PostgresAssessments do
 
     expect(initial.candidates.first.assertion_ids).to eq([first.assertion_id, independent.assertion_id])
     expect(initial.counts.reports).to eq(2)
+    expect(initial.candidates.first.refutation_ids).to eq([refuting.assertion_id])
+    expect(initial.candidates.first.observation_ids).to contain_exactly(first.assertion_id, independent.assertion_id, refuting.assertion_id)
     assess(first, :rejected)
     assess(refuting, :confirmed)
 

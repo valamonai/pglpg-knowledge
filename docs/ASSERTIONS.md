@@ -106,3 +106,5 @@ A different projection can implement `insert(context, assertion, attrs:)` and `e
 An evidence request and its clearance change the latest assessment. They preserve the previous substantive verdict for support and confirmed assertion reads.
 
 Use `session.assertion_claims(ids)` for up to 500 assertion IDs. Each authorized pair contains the original observation and its verified current statement record. Use a read snapshot when combining pages.
+
+A supported candidate exposes supporting `assertion_ids`, separate `refutation_ids` and the combined `observation_ids` pinned for review. A refutation by itself cannot create a choice or count toward support.

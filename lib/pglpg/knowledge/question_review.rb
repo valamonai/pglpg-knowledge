@@ -5,7 +5,9 @@ module Pglpg
     Provenance = Data.define(:report_id, :source_ids, :evidence_ids)
     ResolutionSnapshot = Data.define(:considered, :accepted)
     QuestionCounts = Data.define(:reports, :sources, :evidence)
-    Candidate = Data.define(:claim, :statement, :assertion_ids, :counts)
+    Candidate = Data.define(:claim, :statement, :assertion_ids, :counts, :refutation_ids) do
+      def observation_ids = (assertion_ids + refutation_ids).freeze
+    end
     Question = Data.define(:id, :subject, :property, :candidates, :counts, :conflicts, :effective_acceptance, :state) do
       def pending? = state == :pending
       def conflicting? = !conflicts.empty?
@@ -33,10 +35,16 @@ module Pglpg
           pairs = groups[row.id].select { |assertion, claim| inputs.key?(assertion.assertion_id) && matches?(row, claim) }
           next if pairs.empty?
 
-          candidates = pairs.group_by { |_, claim| claim.ref }.map do |ref, group|
-            ids = group.map { |assertion, _| assertion.assertion_id }.freeze
-            Candidate.new(ref, group.first.last.statement, ids, counts(inputs, ids))
+          candidates = pairs.group_by { |_, claim| claim.ref }.filter_map do |ref, group|
+            objections, support = group.partition { |assertion, _| assertion.stance == :refutes }
+            next if support.empty?
+
+            ids = support.map { |assertion, _| assertion.assertion_id }.freeze
+            opposing = objections.map { |assertion, _| assertion.assertion_id }.freeze
+            Candidate.new(ref, group.first.last.statement, ids, counts(inputs, ids), opposing)
           end.freeze
+          next if candidates.empty?
+
           question(row, candidates, counts(inputs, candidates.flat_map(&:assertion_ids)))
         end
       end

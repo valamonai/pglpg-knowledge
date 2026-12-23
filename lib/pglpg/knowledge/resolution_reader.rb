@@ -133,7 +133,7 @@ module Pglpg
 
       def signature(row, question, citations, latest, effective, purpose: nil)
         candidates = question.candidates.map do |candidate|
-          [candidate.claim.id, @session.keys(candidate.statement).statement.digest, candidate.assertion_ids.map(&:value)]
+          [candidate.claim.id, @session.keys(candidate.statement).statement.digest, candidate.observation_ids.map(&:value)]
         end
         sources = citations.map do |citation|
           [citation.id.value, citation.claim.id, citation.reference.id.value, citation.reference.material.fingerprint]
@@ -150,7 +150,7 @@ module Pglpg
 
       def current_inputs(question)
         question.candidates.each_with_object({}) do |candidate, claims|
-          candidate.assertion_ids.each { |key| claims[key] = candidate.claim }
+          candidate.observation_ids.each { |key| claims[key] = candidate.claim }
         end
       end
 
@@ -175,7 +175,11 @@ module Pglpg
         return question if !latest || latest.action == :revoke
 
         decision = ResolutionSnapshot.new(latest.considered.values.uniq, effective ? effective.claims : [])
-        QuestionReview.apply(question, decision)
+        result = QuestionReview.apply(question, decision)
+        challenged = question.candidates.any? do |candidate|
+          decision.accepted.include?(candidate.claim) && (candidate.refutation_ids - latest.assertion_ids).any?
+        end
+        challenged ? result.with(state: :pending) : result
       end
 
       def visible(question_row, ids, **verified)
