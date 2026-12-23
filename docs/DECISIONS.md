@@ -24,6 +24,8 @@ Use a typed `QuestionId`. A missing or invisible question returns nil from `revi
 
 Supply the complete selection as arrays of distinct canonical claim refs and typed `CitationId` values. Both arrays default to empty. The writer checks each selected claim against the others under its acceptance policy. When support is required, each chosen claim needs at least one explicitly selected, visible `:supports` citation for that exact claim. A contradiction, suggestion, or supporting passage attributed only to another candidate cannot meet the requirement. Reaffirming or replacing an answer requires a fresh selection. The reviewer may select a still-valid citation again.
 
+To attach an excerpt to a selection, pass `evidence:` in place of `citation_ids:`. Each entry is a `Pglpg::Knowledge::EvidenceSelection.new(citation_id: support.id, excerpt: "North Hall, case 12")`. The excerpt is optional reviewer text. The citation still identifies its original assertion revision, reference selector and material version. Both selection forms preserve the order supplied by the reviewer. `Resolution#evidence` returns the ordered citations and excerpts, and `Resolution#citation_ids` returns their IDs in the same order.
+
 ## What each decision changes
 
 Every successful action appends a resolution and advances `latest`. Only the actions below that change the answer update `effective`.
@@ -96,6 +98,8 @@ Pglpg::Knowledge::PostgresResolutions.create_tables!(
 ```
 
 Map three plain Active Record models to these tables. Keep the trigger functions and deferred foreign keys in schema dumps. The writer inserts the input rows first. Inserting the resolution seals both sets of inputs. PostgreSQL rejects later additions, updates and deletions. Restrict direct writes to the graph, question pointers and underlying tables.
+
+For an existing selections table, call `Pglpg::Knowledge::PostgresResolutions.add_ordered_evidence!(connection, selections: SelectedCitation.table_name)` in the host migration. Earlier rows retain the previous citation-ID ordering and have no excerpts.
 
 ```ruby
 # Pass this store as resolutions: to Host.new

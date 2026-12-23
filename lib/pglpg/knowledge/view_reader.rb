@@ -76,23 +76,7 @@ module Pglpg
       # Authorize the original revision and the claim considered then. Live
       # membership may now point elsewhere, or have disappeared altogether.
       def pinned(row, event, verified)
-        considered = event.inputs.to_h do |key, node, _|
-          [AssertionId.new(key), @context.graph.ref(:node, node)]
-        end
-        # Several decisions may consider exactly the same inputs. Share
-        # verification only within this question and this transaction.
-        pairs = verified[considered] ||= @assertions.snapshot_pairs(considered)
-        return unless pairs
-
-        question = recorded_question(row, pairs)
-        return unless question
-
-        sources = pairs.transform_values(&:first)
-        ids = event.ids
-        citations = @citations.for_inputs({ row.id => question }, sources, ids:)
-        return unless citations.size == ids.size
-
-        decision = materialize(row, event, current: considered, evidence: citations.index_by(&:id))
+        decision, question, sources, citations = recorded_inputs(row, event, verified)
         return unless decision
 
         candidates = candidates_for(question, sources, citations)
@@ -112,7 +96,7 @@ module Pglpg
         return [].freeze unless decision
 
         by_claim = candidates.index_by(&:claim)
-        selected = decision.citation_ids.to_set
+        selected = decision.evidence.map(&:citation).group_by(&:claim)
         decision.claims.map do |claim|
           candidate = by_claim.fetch(claim)
           sources = candidate.assertions.index_by(&:assertion_id)
@@ -121,8 +105,8 @@ module Pglpg
 
             sources[id] || @assertions.find(id) || raise(AccessDenied)
           end
-          links = candidate.citations.select { |item| selected.include?(item.id) }
-          AcceptedFact.new(decision.question_id, claim, candidate.statement, originals.freeze, links.freeze, decision)
+          links = selected.fetch(claim, []).freeze
+          AcceptedFact.new(decision.question_id, claim, candidate.statement, originals.freeze, links, decision)
         end.freeze
       end
     end

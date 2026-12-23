@@ -2,8 +2,28 @@
 
 module Pglpg
   module Knowledge
+    EvidenceSelection = Data.define(:citation_id, :excerpt) do
+      def initialize(citation_id:, excerpt: nil)
+        raise ArgumentError, "expected a CitationId" unless citation_id.is_a?(CitationId)
+        raise ArgumentError, "expected an excerpt string" unless excerpt.nil? || excerpt.is_a?(String)
+
+        excerpt = excerpt&.encode(Encoding::UTF_8)
+        if excerpt && (!excerpt.valid_encoding? || excerpt.include?("\0"))
+          raise ArgumentError, "expected valid excerpt text"
+        end
+
+        super(citation_id:, excerpt: excerpt&.freeze)
+      rescue EncodingError
+        raise ArgumentError, "expected valid excerpt text"
+      end
+    end
+
+    DecisionEvidence = Data.define(:citation, :excerpt) do
+      def citation_id = citation.id
+    end
+
     Resolution = Data.define(:id, :ref, :question_id, :action, :claims, :considered, :citation_ids,
-                             :actor_id, :reason, :created_at) do
+                             :actor_id, :reason, :created_at, :evidence) do
       alias decided_at created_at
       def assertion_ids = considered.keys.freeze
       def inspect = "#<Resolution #{action}>"
@@ -49,7 +69,10 @@ module Pglpg
           row = @host.questions.review_row(id, context: @context, domain: @domain)
           next [] unless row
 
-          visible(row, @store.ids(id), current: current_inputs(question)).values
+          verified = {}
+          visible(row, @store.ids(id)) do |event|
+            recorded_inputs(row, event, verified)&.first
+          end.values
         end
       end
 
@@ -197,6 +220,24 @@ module Pglpg
         @host.questions.recorded_question(row, pairs, **@scope, domain: @domain, registry: @registry)
       end
 
+      def recorded_inputs(row, event, verified)
+        considered = event.inputs.to_h do |key, node, _|
+          [AssertionId.new(key), @context.graph.ref(:node, node)]
+        end
+        pairs = verified[considered] ||= @assertions.snapshot_pairs(considered)
+        return unless pairs
+
+        question = recorded_question(row, pairs)
+        return unless question
+
+        sources = pairs.transform_values(&:first)
+        citations = @citations.for_inputs({ row.id => question }, sources, ids: event.ids)
+        return unless citations.size == event.ids.size
+
+        decision = materialize(row, event, current: considered, evidence: citations.index_by(&:id))
+        [decision, question, sources, citations] if decision
+      end
+
       def materialize(question_row, event, current: {}, evidence: {})
         question_id = QuestionId.new(question_row.id)
         row = event.row
@@ -219,16 +260,19 @@ module Pglpg
         end
 
         claims = claims.uniq.freeze
-        citations = ids.filter_map { |id| evidence[id] }
         missing = ids.reject { |id| evidence.key?(id) }
-        citations.concat(@citations.for_history(missing)) unless missing.empty?
-        return unless citations.size == ids.size && citations.all? { |citation| citation.question_id == question_id }
+        evidence = evidence.merge(@citations.for_history(missing).index_by(&:id)) unless missing.empty?
+        citations = ids.filter_map { |id| evidence[id] }
+        return unless citations.size == ids.size && citations.all? do |citation|
+          citation.question_id == question_id && considered.key?(citation.supplied_by) && considered.value?(citation.claim)
+        end
 
         ref = event.projection(claims, citations)
         return unless ref
 
+        selected = event.evidence.map { |item| DecisionEvidence.new(evidence.fetch(item.citation_id), item.excerpt) }.freeze
         Resolution.new(ResolutionId.new(row.id), ref, question_id, row.action.to_sym, claims,
-                       considered.freeze, ids.freeze, -row.actor_id, row.reason&.freeze, row.created_at.dup.freeze)
+                       considered.freeze, ids, -row.actor_id, row.reason&.freeze, row.created_at.dup.freeze, selected)
       end
     end
     private_constant :ResolutionReader

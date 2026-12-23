@@ -17,5 +17,5 @@ Gem::Specification.new do |spec|
   spec.files = Dir["lib/**/*.rb", "examples/**/*.rb", "README.md", "CHANGELOG.md", "LICENSE", "docs/*.md"]
   spec.require_paths = ["lib"]
   spec.add_dependency "pglpg", "~> 0.6.0"
-  spec.add_dependency "pglpg-statements", "~> 0.2.0"
+  spec.add_dependency "pglpg-statements", "= 0.2.1.pre.1"
 end

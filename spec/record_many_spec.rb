@@ -51,4 +51,27 @@ RSpec.describe "recording several statements from one revision" do
     expect { session.record_many(source_revision: revision, records:) }.to raise_error(Pglpg::Knowledge::AccessDenied)
     expect(totals).to eq([0, 0, 0, 0])
   end
+
+  it "takes per-assertion observation provenance and audits each successful import once" do
+    records.first.merge!(import_key: "first", stance: :supports, locators: ["page 1", "row 3"])
+    records.last.merge!(import_key: "second", stance: :refutes, observed_at: Time.utc(2026, 12, 1))
+    first = session.record_many(source_revision: revision, records:)
+    expect(first.map(&:stance)).to eq(%i[supports refutes])
+    expect(first.map(&:import_key)).to eq(%w[first second])
+    expect(session.record_many(source_revision: revision, records:)).to eq(first)
+    expect(totals).to eq([2, 2, 2, 2])
+  end
+
+  it "rolls back every observation when writing a later audit fails" do
+    records.first[:import_key] = "first"
+    records.last[:import_key] = "second"
+    calls = 0
+    allow(host).to receive(:append).and_wrap_original do |append, **args|
+      append.call(**args)
+      calls += 1
+      raise "audit failed" if calls == 2
+    end
+    expect { session.record_many(source_revision: revision, records:) }.to raise_error("audit failed")
+    expect(totals).to eq([0, 0, 0, 0])
+  end
 end
