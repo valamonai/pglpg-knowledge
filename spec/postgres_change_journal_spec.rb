@@ -161,8 +161,11 @@ RSpec.describe Pglpg::Knowledge::PostgresChangeJournal do
 
   it "chains committed batches in the order of concurrent writers" do
     with_database do |connection|
-      address = connection.select_value("SELECT inet_server_addr()::text")
-      unless connection.current_database.end_with?("_test") && [nil, "127.0.0.1/32", "::1/128"].include?(address)
+      # Container port forwarding can give the server a bridge address.
+      # Check the client endpoint actually used by libpq.
+      host = connection.raw_connection.host.to_s
+      local = host.start_with?("/") || ["127.0.0.1", "::1"].include?(host)
+      unless local && connection.current_database.end_with?("_test")
         skip "requires a disposable local PostgreSQL test database"
       end
 
