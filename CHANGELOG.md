@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.4 (2026-12-23)
+
+Look up lock suppliers by resolution ID before comparing historical assertions to current membership.
+
 ## 0.3.0.pre.3 (2026-12-23)
 
 Refresh affected queue IDs and batch review locks, history and decision inputs. Add opt-in scoped graph reads, verified input reuse and a locked comparison callback. No library schema changes.

@@ -171,8 +171,16 @@ module Pglpg
       private :insert_considered
 
       def covered_history?(id, keys)
-        events = @rows.where(question_id: id).select(:id)
-        !@considered.where(resolution_id: events).where.not(assertion_id: keys.map { |key| key.value.to_i }).exists?
+        # Restrict to the question before reading considered rows. An
+        # anti-filter over all observations can otherwise scan unrelated
+        # decisions before PostgreSQL applies the question predicate.
+        events = @rows.where(question_id: id).pluck(:id)
+        return true if events.empty?
+
+        current = keys.to_set { |key| Integer(key.value, 10) }
+        events.each_slice(100).all? do |batch|
+          @considered.where(resolution_id: batch).pluck(:assertion_id).all? { |key| current.include?(key) }
+        end
       end
 
       def timeline(question_ids, through:)
