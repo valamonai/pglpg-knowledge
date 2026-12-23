@@ -25,10 +25,10 @@ RSpec.describe Pglpg::Knowledge::PostgresChangeJournal do
     database.remove_connection
   end
 
-  def with_journal
+  def with_journal(retain: nil)
     with_database do |connection|
       connection.transaction do
-        journal.install(connection)
+        journal.install(connection, retain:)
         yield connection
         raise ActiveRecord::Rollback
       end
@@ -81,6 +81,26 @@ RSpec.describe Pglpg::Knowledge::PostgresChangeJournal do
     expect { described_class.new(name: "review", schema: "other.schema", change_limit: 3) }
       .to raise_error(ArgumentError)
     expect { described_class.new(name: "review", change_limit: "3;") }.to raise_error(ArgumentError)
+  end
+
+  it "restarts from a schema-only restore and prunes only complete batches" do
+    with_journal(retain: 2) do |connection|
+      connection.execute("TRUNCATE review_journal_cursor")
+      expect(journal.revision(connection)).to be_nil
+      tokens = (1..4).map do |n|
+        append(connection, "item", n.to_s)
+        journal.revision(connection)
+      end
+      expect(connection.select_values("SELECT position FROM review_journal_changes ORDER BY position")).to eq([3, 4])
+      expect(journal.impacts(connection, from: tokens[0], to: tokens.last)).to be_nil
+      expect(journal.impacts(connection, from: tokens[1], to: tokens.last)).to eq("item" => %w[3 4])
+      connection.transaction(requires_new: true) do
+        append(connection, "item", "5")
+        raise ActiveRecord::Rollback
+      end
+      expect(journal.revision(connection)).to eq(tokens.last)
+      expect(journal.impacts(connection, from: tokens[1], to: tokens.last)).to eq("item" => %w[3 4])
+    end
   end
 
   it "coalesces writes until a revision is observed, then starts a new batch" do
@@ -187,6 +207,58 @@ RSpec.describe Pglpg::Knowledge::PostgresChangeJournal do
       ensure
         connection.execute("DROP SCHEMA #{schema} CASCADE")
       end
+    end
+  end
+
+
+  it "lets contended writers finish and invalidates snapshots by committed backend slots" do
+    with_database do |connection|
+      host = connection.raw_connection.host.to_s
+      local = host.start_with?("/") || ["127.0.0.1", "::1"].include?(host)
+      skip "requires a disposable local PostgreSQL test database" unless local && connection.current_database.end_with?("_test")
+
+      schema = "journal_spec_#{SecureRandom.hex(8)}"
+      target = described_class.new(schema:, name: "review_journal", change_limit: 3, nonblocking: true)
+      connection.transaction do
+        connection.execute("CREATE SCHEMA #{schema}")
+        target.install(connection, retain: 2)
+      end
+
+      initial = target.revision(connection)
+      overflow = nil
+      connection.transaction do
+        append(connection, "source", "holding cursor", target:)
+        thread = Thread.new do
+          database.with_connection do |writer|
+            writer.transaction do
+              writer.execute("SET LOCAL lock_timeout = '1s'")
+              append(writer, "source", "rolled back", target:)
+              expect(target.revision(writer)).not_to eq(initial)
+              raise ActiveRecord::Rollback
+            end
+            expect(target.revision(writer)).to eq(initial)
+
+            writer.transaction do
+              writer.execute("SET LOCAL lock_timeout = '1s'")
+              append(writer, "source", "committed", target:)
+            end
+            target.revision(writer)
+          end
+        end
+        overflow = thread.value
+        expect(overflow).not_to eq(initial)
+        expect(connection.select_value("SELECT count(*) FROM #{schema}.review_journal_overflow")).to eq(1)
+      end
+
+      observed = target.revision(connection)
+      expect(observed).not_to eq(overflow)
+      expect(target.impacts(connection, from: initial, to: observed)).to be_nil
+      expect(target.impacts(connection, from: initial, to: overflow)).to be_nil
+      exact = commit_with(connection, target, "later")
+      expect(target.impacts(connection, from: observed, to: exact)).to eq("source" => ["later"])
+      expect(target.impacts(connection, from: observed.split("/").first, to: exact.split("/").first)).to be_nil
+    ensure
+      connection.execute("DROP SCHEMA IF EXISTS #{schema} CASCADE") if schema
     end
   end
 end

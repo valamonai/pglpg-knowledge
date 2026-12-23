@@ -172,3 +172,24 @@ in the same consistent database snapshot. The result contains distinct keys
 grouped by change kind. A `nil` result calls for rebuilding or using the live
 reader. The journal tracks changes only. The application remains responsible
 for authorizing each audience and reading current data.
+
+For bounded history use `journal.install(connection, retain: 1024)` in the
+install transaction. Every insert prunes older complete batches atomically.
+Expired snapshots require a full refresh. On a schema-only restore the
+revision is nil until the first journaled write creates the singleton cursor.
+By default the cursor serializes writers through commit. Where multiple
+writers can hold application locks in different orders, construct the journal
+with `nonblocking: true` for both installation and runtime. A contending
+writer changes a token in its own backend slot without waiting for the cursor.
+The next refresh observes the changed vector and rebuilds. Keep revision
+strings opaque and never truncate a vector. A busy workload may rebuild often.
+
+### Private graph identity lookups
+
+`Pglpg::Knowledge::PostgresGraphDirectory.new(context)` requires a trusted
+writer for a private, non-temporal graph that explicitly declares
+`unfiltered_knowledge_graph?`. Keep it behind host authorization.
+Use `refs(label:, property:, values:)` for unique string properties,
+`values(property:, refs:)` to recover strings, and
+`incoming_ids_sql(targets:, types:)` as a candidate subquery in a host join.
+Always resolve candidates through the authorized session before presentation.
