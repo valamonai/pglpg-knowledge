@@ -48,9 +48,9 @@ See [recording assertions](docs/ASSERTIONS.md), the [public contract](docs/API.m
 
 With compatible batch APIs in both dependencies and the standard keyed projection, new unqualified scalar statements share graph inserts and verification queries. Existing canonical identities, qualifiers, references and custom projections use ordinary recording inside the transaction. Hosts must authorize every mapping and each assertion ID and keep audit writes inside that transaction.
 
-## Installing 0.2.0
+## Installing the 0.3.0 prerelease
 
-The package targets Ruby 4.0+, pglpg 0.6.x, pglpg-statements 0.2.x and PostgreSQL 18+ for persistence. Rails is optional. For a local build use the [clean installation procedure](docs/RELEASING.md).
+The package targets Ruby 4.0+, pglpg 0.6.x, pglpg-statements 0.2.1.pre.1 and PostgreSQL 18+ for persistence. Rails is optional. For a local build use the [clean installation procedure](docs/RELEASING.md).
 
 Two complete hosts share the PostgreSQL adapters and use different review rules. Each starts in an empty disposable database, indexes the queue, selects versioned citations, verifies a decision and rolls back.
 
@@ -61,7 +61,7 @@ Read the [integration and migration checklist](docs/RELEASING.md#integrating-a-h
 
 ## Development
 
-Use Ruby 4.0 or later. Bundler resolves [pglpg-statements](https://rubygems.org/gems/pglpg-statements) 0.2.x and [pglpg](https://rubygems.org/gems/pglpg) 0.6.x from RubyGems. The [isolated consumer](docs/RELEASING.md#clean-installation-check) checks both minimum versions. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The basic examples and contract tests run without Rails or a database connection. To include the PostgreSQL 18 tests, set `PGLPG_KNOWLEDGE_DATABASE_URL` to a dedicated test database before running the suite. The [recording](examples/recording.rb), [five scorecards](examples/questions.rb), [queue](examples/queue.rb), [reference](examples/references.rb), [citation](examples/citations.rb), [decision](examples/decisions.rb), [provenance](examples/provenance.rb) and [views](examples/views.rb) examples use that variable. Use a separate database for the [projection benchmark](docs/PROJECTIONS.md).
+Use Ruby 4.0 or later. The repository includes the verified Statements prerelease in `vendor/cache`. Bundler installs core 0.6.x from RubyGems. Both `require "pglpg-knowledge"` and `require "pglpg/knowledge"` load the library. The basic examples and contract tests run without Rails or a database connection. To include the PostgreSQL 18 tests, set `PGLPG_KNOWLEDGE_DATABASE_URL` to a dedicated test database before running the suite. The [recording](examples/recording.rb), [five scorecards](examples/questions.rb), [queue](examples/queue.rb), [reference](examples/references.rb), [citation](examples/citations.rb), [decision](examples/decisions.rb), [provenance](examples/provenance.rb) and [views](examples/views.rb) examples use that variable. Use a separate database for the [projection benchmark](docs/PROJECTIONS.md).
 
 ```sh
 bundle install

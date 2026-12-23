@@ -4,8 +4,14 @@ module Pglpg
   module Knowledge
     Assertion = Data.define(:assertion_id, :source_revision, :source, :claim, :statement,
                             :fields, :mapping, :actor_id, :activity, :extractor, :created_at,
-                            :event_at, :observed_through) do
+                            :event_at, :observed_through, :stance, :confidence, :observed_at,
+                            :locators, :import_key, :metadata) do
       alias recorded_at created_at
+
+      def initialize(stance: nil, confidence: nil, observed_at: nil, locators: [].freeze,
+                     import_key: nil, metadata: {}.freeze, **attributes)
+        super(stance:, confidence:, observed_at:, locators:, import_key:, metadata:, **attributes)
+      end
     end
 
     class InvalidStatement < ArgumentError
@@ -18,6 +24,10 @@ module Pglpg
     end
 
     class Assertions
+      OBSERVATION_FIELDS = %i[stance confidence observed_at locators import_key metadata].freeze
+      REQUIRED_FIELDS = %i[statement mapping fields activity extractor].freeze
+      OPTIONAL_FIELDS = (%i[event_at observed_through] + OBSERVATION_FIELDS).freeze
+
       def initialize(session, registry, host, domain, scope, batch: false)
         @batch = batch
         @session = session
@@ -32,8 +42,11 @@ module Pglpg
         @partition = { identity_domain: domain, project_key: token(scope.fetch(:project)) }.freeze
       end
 
-      def record(statement:, source_revision:, fields:, mapping:, activity:, extractor:, event_at:, observed_through:)
+      def record(statement:, source_revision:, fields:, mapping:, activity:, extractor:, event_at: nil,
+                 observed_through: nil, stance: nil, confidence: nil, observed_at: nil, locators: [],
+                 import_key: nil, metadata: {})
         times = { event_at: instant(event_at), observed_through: instant(observed_through) }.freeze
+        observation = normalize_observation(stance:, confidence:, observed_at:, locators:, import_key:, metadata:)
         raise ArgumentError, "supply at least one source field" unless fields.is_a?(Array) && !fields.empty?
 
         fields = fields.map { |field| token(field) }.freeze
@@ -48,19 +61,22 @@ module Pglpg
 
           candidate = validation.statement
           allow_write!(source, candidate, mapping, fields, activity, extractor, **times.compact)
+          allow_observation!(source, candidate, observation)
           actor = token(@host.actors.current_id(**@scope))
           storage, attrs = projection(source)
           claim = storage.find_or_create(candidate)
           row, created = @store.append(
             @partition.merge(source_revision: revision, source_id: source.ref.id, claim_id: claim.id,
                              statement_json: Statements::Codec.dump(candidate), mapping:, actor_id: actor,
-                             activity:, extractor:, fields:, **times)
+                             activity:, extractor:, fields:, **times, **observation)
           )
           # A retry may run under a new actor/activity. The original stays
           # authoritative. Changed inputs require a new revision or mapping.
-          unless row.source_id == source.ref.id && row.claim_id == claim.id &&
+          unless row.source_revision == revision && row.mapping == mapping &&
+                 row.source_id == source.ref.id && row.claim_id == claim.id &&
                  row.fields == fields && row.extractor == extractor &&
-                 row.event_at == times[:event_at] && row.observed_through == times[:observed_through]
+                 row.event_at == times[:event_at] && row.observed_through == times[:observed_through] &&
+                 stored_observation(row) == observation
             raise AccessDenied
           end
 
@@ -81,9 +97,11 @@ module Pglpg
       def record_many(source_revision:, records:)
         raise ArgumentError, "expected 1 to 100 records" unless records.is_a?(Array) && records.size.between?(1, 100)
 
-        required = %i[statement mapping fields activity extractor]
-        unless records.all? { |row| row.is_a?(Hash) && row.size == required.size && required.all? { |key| row.key?(key) } }
-          raise ArgumentError, "expected statement, mapping, fields, activity and extractor per record"
+        unless records.all? do |row|
+          row.is_a?(Hash) && (REQUIRED_FIELDS - row.keys).empty? &&
+            (row.keys - REQUIRED_FIELDS - OPTIONAL_FIELDS).empty?
+        end
+          raise ArgumentError, "expected assertion attributes per record"
         end
         revision = token(source_revision)
         write do |audit|
@@ -92,7 +110,7 @@ module Pglpg
             prepared = records.map { |row| prepare_batch_row(source, **row) }
             items = insert_batch(source, revision, prepared, audit)
           end
-          items || records.map { |row| record(**row, source_revision: revision, event_at: nil, observed_through: nil) }
+          items || records.map { |row| record(**row, source_revision: revision) }
         end
       end
 
@@ -122,6 +140,21 @@ module Pglpg
 
       def each_current(ids, &block)
         each_verified(ids, historical: nil, &block)
+      end
+
+      def each_reviewable(ids)
+        return if ids.empty?
+
+        store = @host.assessments
+        rejected = if store
+                     store.verdicts(ids, context: @context, **@partition)
+                          .filter_map { |row| AssertionId.new(row.assertion_id) if row.status == "rejected" }
+                   else
+                     []
+                   end
+        each_current(ids - rejected) do |assertion, claim|
+          yield assertion, claim
+        end
       end
 
       def each_verified(ids, historical:)
@@ -158,6 +191,7 @@ module Pglpg
 
           allow_write!(source, assertion.statement, assertion.mapping, assertion.fields, assertion.activity, assertion.extractor,
                        **assertion.to_h.slice(:event_at, :observed_through).compact)
+          allow_observation!(source, assertion.statement, assertion.to_h.slice(*OBSERVATION_FIELDS))
           storage, attrs = projection(source)
           unless @store.projection.endpoints(@context, id)
             @store.projection.insert(@context, assertion, attrs:)
@@ -179,7 +213,8 @@ module Pglpg
           Statements::GraphStorage.method_defined?(:insert_scalar_batch) &&
           records.size <= Pglpg.configuration.max_rows && records.all? do |row|
             statement = row.fetch(:statement)
-            statement.is_a?(Statements::Statement) && statement.qualifiers.empty? && !statement.value.is_a?(Ref)
+            statement.is_a?(Statements::Statement) && statement.qualifiers.empty? && !statement.value.is_a?(Ref) &&
+              (row.keys & OPTIONAL_FIELDS).empty?
           end
       end
 
@@ -329,6 +364,73 @@ module Pglpg
         value.getutc.floor(6).freeze
       end
 
+      def normalize_observation(stance:, confidence:, observed_at:, locators:, import_key:, metadata:)
+        unless stance.nil? || %i[supports refutes].include?(stance)
+          raise ArgumentError, "expected a supporting or refuting stance"
+        end
+        unless confidence.nil? || (confidence.is_a?(Numeric) && confidence.real? && confidence.finite? &&
+                                  confidence.between?(0, 1))
+          raise ArgumentError, "expected a confidence between zero and one"
+        end
+        unless locators.is_a?(Array) && locators.all? { |locator| locator.is_a?(String) }
+          raise ArgumentError, "expected an array of locator strings"
+        end
+        raise ArgumentError, "expected a metadata object" unless metadata.is_a?(Hash)
+
+        { stance:, confidence: confidence&.to_f, observed_at: instant(observed_at),
+          locators: locators.map { |locator| token(locator) }.freeze,
+          import_key: import_key.nil? ? nil : token(import_key), metadata: json_value(metadata) }.freeze
+      end
+
+      def json_value(value, depth: 0)
+        raise ArgumentError, "observation metadata is too deeply nested" if depth > 32
+
+        case value
+        when Hash
+          value.each_with_object({}) do |(key, item), object|
+            unless key.is_a?(String) || key.is_a?(Symbol)
+              raise ArgumentError, "expected string keys in observation metadata"
+            end
+            key = json_value(key.to_s, depth: depth + 1)
+            raise ArgumentError, "duplicate observation metadata key" if object.key?(key)
+
+            object[key] = json_value(item, depth: depth + 1)
+          end.freeze
+        when Array
+          value.map { |item| json_value(item, depth: depth + 1) }.freeze
+        when String
+          string = value.encode(Encoding::UTF_8)
+          raise ArgumentError, "expected UTF-8 observation metadata" unless string.valid_encoding? && !string.include?("\0")
+
+          -string
+        when Float
+          raise ArgumentError, "expected finite observation metadata numbers" unless value.finite?
+
+          value
+        when Integer, TrueClass, FalseClass, NilClass
+          value
+        else
+          raise ArgumentError, "expected JSON observation metadata"
+        end
+      rescue EncodingError
+        raise ArgumentError, "expected UTF-8 observation metadata"
+      end
+
+      def stored_observation(row)
+        normalize_observation(stance: row.stance&.to_sym, confidence: row.confidence, observed_at: row.observed_at,
+                              locators: row.locators, import_key: row.import_key, metadata: row.metadata)
+      end
+
+      def allow_observation!(source, statement, observation)
+        return if observation.values.compact.all? { |value| value.respond_to?(:empty?) && value.empty? }
+
+        permission = @host.permissions
+        unless permission.respond_to?(:record_observation?) &&
+               permission.record_observation?(**@scope, source:, statement:, **observation) == true
+          raise AccessDenied
+        end
+      end
+
       def allow_write!(source, statement, mapping, fields, activity, extractor, **times)
         permission = @host.permissions
         raise AccessDenied unless permission.respond_to?(:record?)
@@ -357,7 +459,8 @@ module Pglpg
           statement: Statements::Codec.load(row.statement_json, vocabulary: @vocabulary),
           fields: row.fields.map { |field| -field }.freeze, mapping: -row.mapping, actor_id: -row.actor_id,
           activity: -row.activity, extractor: -row.extractor, created_at: row.created_at.dup.freeze,
-          event_at: row.event_at&.dup&.freeze, observed_through: row.observed_through&.dup&.freeze
+          event_at: row.event_at&.dup&.freeze, observed_through: row.observed_through&.dup&.freeze,
+          **stored_observation(row)
         )
       rescue Statements::ValidationError
         raise AccessDenied, "assertion unavailable", cause: nil

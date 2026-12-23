@@ -9,7 +9,7 @@ module Pglpg
       CHOICES = %i[accept replace reaffirm].freeze
       ACTIONS = (CHOICES + %i[request_evidence dispute revoke]).freeze
 
-      def resolve(question_id:, token:, action:, claims:, citation_ids:, reason:)
+      def resolve(question_id:, token:, action:, claims:, citation_ids:, evidence:, reason:)
         raise InvalidDecision, "unknown action" unless ACTIONS.include?(action)
         raise InvalidDecision, "expected a reason string" unless reason.nil? || reason.is_a?(String)
 
@@ -17,13 +17,19 @@ module Pglpg
         reason = reason.empty? ? nil : -reason if reason
         claims = selection(claims, Ref)
         citation_ids = selection(citation_ids, CitationId)
+        unless evidence.nil?
+          raise InvalidDecision, "select evidence once" unless citation_ids.empty?
+
+          evidence = selection(evidence, EvidenceSelection)
+          citation_ids = selection(evidence.map(&:citation_id), CitationId)
+        end
         write(question_id) do |row, audit|
           current = check_snapshot!(row, token)
           question = current.question
           selected = validate!(current, action, claims, citation_ids, reason)
           args = { question:, action:, claims:, citations: selected }.freeze
           authorize!(:resolve?, **args, reason:)
-          record(row, audit, args, reason) { check_snapshot!(row.reload, token) }
+          record(row, audit, args, reason, evidence:) { check_snapshot!(row.reload, token) }
         end
       end
 
@@ -41,7 +47,7 @@ module Pglpg
 
       private
 
-      def record(row, audit, args, reason, retirement: nil)
+      def record(row, audit, args, reason, retirement: nil, evidence: nil)
         author = actor_id
         actor = @session.actors([author])[author]
         raise AccessDenied unless actor.respond_to?(:ref) && actor.ref.is_a?(Ref) && actor.ref.node?
@@ -49,7 +55,9 @@ module Pglpg
         # Recheck after policy callbacks, before appending any durable state.
         yield
         action = args.fetch(:action)
-        id = @store.append(**args, action: action.to_s, actor_id: author, actor_node_id: actor.ref.id,
+        evidence ||= args.fetch(:citations).map { |citation| EvidenceSelection.new(citation_id: citation.id) }
+        id = @store.append(question: args.fetch(:question), claims: args.fetch(:claims), evidence:,
+                           action: action.to_s, actor_id: author, actor_node_id: actor.ref.id,
                            project_key: @project.to_s, reason:)
         @store.project(id, **@scope, **args, actor:)
         result = visible(row, [id])[id] or raise AccessDenied

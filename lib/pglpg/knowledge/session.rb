@@ -45,8 +45,8 @@ module Pglpg
         end
       end
 
-      def record(statement:, source_revision:, fields:, mapping:, activity:, extractor:, event_at: nil, observed_through: nil)
-        assertions.record(statement:, source_revision:, fields:, mapping:, activity:, extractor:, event_at:, observed_through:)
+      def record(...)
+        assertions.record(...)
       end
 
       def record_many(source_revision:, records:)
@@ -54,8 +54,31 @@ module Pglpg
       end
 
       def assertion(id) = assertions.find(id)
+      # Verify the original record and current target together. A batch does
+      # not grant access to hidden assertions or expose their positions.
+      def assertion_claims(ids)
+        unless ids.is_a?(Array) && ids.size <= 500 && ids.all?(AssertionId)
+          raise ArgumentError, "expected up to 500 assertion IDs"
+        end
+
+        result = {}
+        assertions(batch: true).each_current(ids.uniq) do |item, current|
+          result[item.assertion_id] = [item, current].freeze
+        end
+        result.freeze
+      end
+
       def current_claim(id) = assertions.find(id, current: true)
       def reproject(id) = assertions.reproject(id)
+
+      def assess_assertion(assertion_id:, status:, reason:)
+        assessments.append(assertion_id, status:, reason:)
+      end
+
+      def assessments_for(assertion_id) = assessments.history(assertion_id)
+      def assertion_assessment(assertion_id) = assessments.current(assertion_id)
+      def confirmed_assertions(ids) = assessments.confirmed(ids)
+      def confirmed_assertion_claims(ids) = assessments.confirmed(ids, claims: true)
 
       def actors(ids) = batch(:actors, ids)
       def projects(ids) = batch(:projects, ids)
@@ -103,19 +126,19 @@ module Pglpg
         end
       end
 
-      def accepted_facts(subjects: nil, property: nil, question_ids: nil, object: nil, limit: 50)
+      def accepted_facts(subjects: nil, property: nil, question_ids: nil, object: nil, limit: 50, offset: 0)
         raise ConfigurationError, "configure a resolution store" unless @host.resolutions
 
         reader = AcceptedFacts.new(self, @host, @domain, @scope, assertions(batch: true), citations, @registry)
-        reader.page(subjects:, property:, question_ids:, object:, limit:)
+        reader.page(subjects:, property:, question_ids:, object:, limit:, offset:)
       end
 
       def review(question_id) = resolutions.review(question_id)
       def resolutions_for(question_id) = resolutions.history(question_id)
       def rebuild_resolutions(question_id) = resolutions.rebuild(question_id)
 
-      def resolve(question_id:, token:, action:, claims: [], citation_ids: [], reason: nil)
-        resolutions.resolve(question_id:, token:, action:, claims:, citation_ids:, reason:)
+      def resolve(question_id:, token:, action:, claims: [], citation_ids: [], evidence: nil, reason: nil)
+        resolutions.resolve(question_id:, token:, action:, claims:, citation_ids:, evidence:, reason:)
       end
 
       def review_after_retirement(question_id)
@@ -210,6 +233,10 @@ module Pglpg
         raise AccessDenied unless @host.projects.identity_domain(**@scope) == @domain
 
         Assertions.new(self, @registry, @host, @domain, @scope, batch:)
+      end
+
+      def assessments
+        Assessments.new(self, @host, @domain, @scope, assertions)
       end
 
       # Never cache a membership decision in a long-lived query or session.

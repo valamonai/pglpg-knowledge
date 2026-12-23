@@ -56,6 +56,9 @@ RSpec.describe "Batched accepted facts" do
     expect(full.overflow?).to be(false)
     expect(full.facts).to eq(expected)
     expect(full.facts).to be_frozen
+    tail = read(subjects, by:, limit: 1, offset: 1)
+    expect(tail.facts).to eq([expected.last])
+    expect(tail.overflow?).to be(false)
     expect(read(subjects, limit: 2).overflow?).to be(true)
     expect(read([], by:).facts).to be_empty
     expect(by.accepted_facts(question_ids: []).overflow?).to be(false)
@@ -91,7 +94,7 @@ RSpec.describe "Batched accepted facts" do
      { question_ids: [ref] }, { question_ids: ["id"] }, { question_ids: [key], property: :played_at },
      { subjects: [TournamentExample::Graph.ref(:node, 1)], property: :played_at },
      { subjects: [], property: :played_at, object: 1 }, { subjects: [ref] * 501, property: :played_at },
-     { question_ids: [], limit: 0 }, { question_ids: [], limit: 501 }].each do |input|
+     { question_ids: [], limit: 0 }, { question_ids: [], limit: 501 }, { question_ids: [], offset: -1 }].each do |input|
       expect { session.accepted_facts(**input) }.to raise_error(ArgumentError)
     end
     allow(library).to receive(:project?).and_return(false)

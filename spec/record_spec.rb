@@ -32,6 +32,11 @@ RSpec.describe "Recording assertions" do
     first = record
     other = record(source_revision: add_card("card-2"))
     alternative = record(statement: count(3), source_revision: add_card("card-3"))
+    batch = reader.assertion_claims([first.assertion_id, other.assertion_id, first.assertion_id])
+    expect(batch.keys).to match_array([first.assertion_id, other.assertion_id])
+    expect(batch[first.assertion_id].last.ref).to eq(first.claim)
+    expect(batch[other.assertion_id].first).to eq(other)
+    expect { reader.assertion_claims([first.assertion_id] * 501) }.to raise_error(ArgumentError)
     expect(first.claim).to eq(other.claim)
     expect(first.claim).not_to eq(alternative.claim)
     expect(totals).to eq([3, 3, 2, 3])
@@ -55,6 +60,43 @@ RSpec.describe "Recording assertions" do
     expect([first, newer, mapping].map(&:assertion_id).uniq.size).to eq(3)
     expect(totals).to eq([3, 3, 1, 3])
     expect(session.assertion(first.assertion_id).activity).to eq("activity/1")
+  end
+
+  it "retains immutable observation provenance on the assertion" do
+    observed_at = Time.new(2026, 2, 1, 14, 45, 0, "+03:00")
+    options = { stance: :refutes, confidence: 0.25, observed_at:, locators: ["page 2", "row 7"],
+                import_key: "import/score-1", metadata: { classification: ["unverified"] } }
+    first = record(**options)
+    expect(first.to_h).to include(options.merge(observed_at: observed_at.getutc, metadata: { "classification" => ["unverified"] }))
+    expect(first.metadata.fetch("classification").first).to be_frozen
+    expect(first.locators.first).to be_frozen
+    expect(reader.assertion(first.assertion_id)).to eq(first)
+    expect(record(**options, activity: "retry")).to eq(first)
+    expect(totals).to eq([1, 1, 1, 1])
+  end
+
+  it "scopes an import key to the project regardless of mapping or source revision" do
+    first = record(import_key: "key/1")
+    [{ mapping: "different" }, { source_revision: add_card("card/v2") },
+     { confidence: 1 }, { statement: count(8) }].each do |change|
+      expect { record(import_key: "key/1", **change) }.to raise_error(Pglpg::Knowledge::AccessDenied)
+    end
+    expect(totals).to eq([1, 1, 1, 1])
+    second = record(import_key: "key/2")
+    expect(second.claim).to eq(first.claim)
+    expect(second.assertion_id).not_to eq(first.assertion_id)
+    expect(totals).to eq([2, 2, 1, 2])
+  end
+
+  it "requires an explicit observation grant and validates its protected inputs" do
+    allow(host).to receive(:record_observation?).and_return(false)
+    expect { record(metadata: { note: "private" }) }.to raise_error(Pglpg::Knowledge::AccessDenied)
+    expect { record(stance: :invalid) }.to raise_error(ArgumentError)
+    expect { record(confidence: Float::NAN) }.to raise_error(ArgumentError)
+    expect { record(observed_at: "yesterday") }.to raise_error(ArgumentError)
+    expect { record(locators: [nil]) }.to raise_error(ArgumentError)
+    expect { record(metadata: { score: 1, "score" => 2 }) }.to raise_error(ArgumentError)
+    expect(totals).to eq([0, 0, 0, 0])
   end
 
   it "rejects attempts to reuse a mapping for different inputs and rolls back any extra claim" do
@@ -236,6 +278,14 @@ RSpec.describe "Recording assertions" do
     results = race(input, input)
     expect(results.uniq.size).to eq(1)
     expect(results.first).to be_a(Pglpg::Knowledge::Assertion)
+    expect(totals).to eq([1, 1, 1, 1])
+  end
+
+  it "converges on the original observation in concurrent import retries", :concurrent do
+    options = input.merge(import_key: "stable/1", confidence: 0.75, locators: ["page 2"], stance: :supports)
+    results = race(options, options.merge(activity: "retry"))
+    expect(results.uniq.size).to eq(1)
+    expect(results.first.import_key).to eq("stable/1")
     expect(totals).to eq([1, 1, 1, 1])
   end
 

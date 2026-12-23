@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.1 (2026-12-23)
+
+Add observation metadata, individual assertion assessments and ordered decision evidence. Use the matching Statements prerelease and fresh PostgreSQL stores.
+
 ## 0.2.0 (2026-12-18)
 
 Add `Session#record_many` for recording multiple assertions from one source revision. Requires pglpg 0.6.x and pglpg-statements 0.2.x. No schema migration is required.

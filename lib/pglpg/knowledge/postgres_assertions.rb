@@ -33,10 +33,10 @@ module Pglpg
     # key is the table's sequence, independent of a physical edge ID.
     class PostgresAssertions
       KEY = %i[identity_domain project_key source_revision mapping].freeze
+      IMPORT_KEY = %i[identity_domain project_key import_key].freeze
 
       def self.create_table!(connection, table:, nodes_table:)
-        name = table.to_s
-        raise ArgumentError, "expected a short, unqualified table name" unless /\A[a-z][a-z0-9_]{0,39}\z/.match?(name)
+        name = table_name(table)
 
         connection.transaction(requires_new: true) do
           connection.create_table(name, id: :bigserial) do |t|
@@ -46,15 +46,43 @@ module Pglpg
             t.text :fields, array: true, null: false
             t.datetime :event_at, :observed_through
             t.datetime :created_at, null: false, default: -> { "statement_timestamp()" }
-            t.index KEY, unique: true, name: "#{name}_retry"
             t.index :claim_id
             t.index :source_id
             t.foreign_key nodes_table, column: :source_id
             t.foreign_key nodes_table, column: :claim_id
           end
+          add_observation_columns!(connection, table: name)
           ImmutableTable.protect!(connection, name)
         end
       end
+
+      # Add to an existing ledger before deploying writers and readers for
+      # the new assertion shape. Existing IDs and timestamps are preserved.
+      def self.add_observation_columns!(connection, table:)
+        name = table_name(table)
+        connection.transaction(requires_new: true) do
+          connection.add_column(name, :stance, :text)
+          connection.add_column(name, :confidence, :float)
+          connection.add_column(name, :observed_at, :datetime, precision: 6)
+          connection.add_column(name, :locators, :text, array: true, null: false, default: [])
+          connection.add_column(name, :import_key, :text)
+          connection.add_column(name, :metadata, :jsonb, null: false, default: {})
+          connection.add_check_constraint(name, "stance IN ('supports', 'refutes')", name: "#{name}_stance")
+          connection.add_check_constraint(name, "confidence BETWEEN 0 AND 1", name: "#{name}_confidence")
+          connection.add_check_constraint(name, "jsonb_typeof(metadata) = 'object'", name: "#{name}_metadata")
+          connection.remove_index(name, name: "#{name}_retry", if_exists: true)
+          connection.add_index(name, KEY, unique: true, where: "import_key IS NULL", name: "#{name}_retry")
+          connection.add_index(name, IMPORT_KEY, unique: true, where: "import_key IS NOT NULL", name: "#{name}_import")
+        end
+      end
+
+      def self.table_name(table)
+        name = table.to_s
+        raise ArgumentError, "expected a short, unqualified table name" unless /\A[a-z][a-z0-9_]{0,39}\z/.match?(name)
+
+        name
+      end
+      private_class_method :table_name
 
       attr_reader :projection
 
@@ -84,10 +112,13 @@ module Pglpg
       end
 
       def append(attributes)
-        inserted = @model.insert_all([attributes], unique_by: KEY, returning: %w[id], record_timestamps: false)
+        import = attributes[:import_key]
+        index = import ? "#{@model.table_name}_import" : "#{@model.table_name}_retry"
+        key = import ? attributes.slice(*IMPORT_KEY) : attributes.slice(*KEY).merge(import_key: nil)
+        inserted = @model.insert_all([attributes], unique_by: index, returning: %w[id], record_timestamps: false)
         # A concurrent writer can win the unique key. Read its committed row
         # in a fresh Read Committed snapshot without updating its provenance.
-        row = @model.uncached { @model.find_by(attributes.slice(*KEY)) }
+        row = @model.uncached { @model.find_by(key) }
         raise AccessDenied unless row
         [row, inserted.rows.any?]
       end
@@ -102,6 +133,15 @@ module Pglpg
         return unless /\A[1-9][0-9]{0,18}\z/.match?(id.value) && id.value.to_i.bit_length <= 63
 
         @model.find_by(id: id.value.to_i, **scope)
+      end
+
+      def lock(id, context:, **scope)
+        db = context.graph.connection
+        unless @model.lease_connection.equal?(db) && db.transaction_open?
+          raise AdapterError, "expected the graph transaction"
+        end
+        row = @model.where(id: id.value.to_i, **scope).lock("FOR NO KEY UPDATE").first
+        raise AccessDenied unless row && row.id.to_s == id.value
       end
     end
   end

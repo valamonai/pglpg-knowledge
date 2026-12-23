@@ -5,8 +5,9 @@ module Pglpg
     # Adapters belong to the application. All callbacks receive a viewer-bound
     # context and a project, including lookups made inside a transaction.
     Host = Data.define(:actors, :projects, :sources, :materials, :permissions, :transactions, :audit, :questions,
-                       :citations, :assertions, :references, :resolutions, :provenance) do
-      def initialize(permissions: nil, citations: nil, assertions: nil, references: nil, resolutions: nil, provenance: nil, **adapters)
+                       :citations, :assertions, :references, :resolutions, :provenance, :assessments) do
+      def initialize(permissions: nil, citations: nil, assertions: nil, references: nil, resolutions: nil,
+                     provenance: nil, assessments: nil, **adapters)
         unless permissions.respond_to?(:project?) && permissions.respond_to?(:allowed_ids)
           raise AccessDenied, "a permission adapter is required"
         end
@@ -48,7 +49,10 @@ module Pglpg
         if provenance && !(provenance.is_a?(SourceProvenance) && resolutions.is_a?(PostgresResolutions))
           raise ConfigurationError, "configure source provenance with the resolution store"
         end
-        super(permissions:, citations:, assertions:, references:, resolutions:, provenance:, **adapters)
+        if assessments && !(assessments.is_a?(PostgresAssessments) && assertions.is_a?(PostgresAssertions))
+          raise ConfigurationError, "configure PostgreSQL assessments with PostgreSQL assertions"
+        end
+        super(permissions:, citations:, assertions:, references:, resolutions:, provenance:, assessments:, **adapters)
       end
     end
   end

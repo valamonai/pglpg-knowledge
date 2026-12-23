@@ -73,6 +73,7 @@ module RecordingExample
 
     def project?(context:, project:) = project == :league && context.viewer.level.positive?
     def record?(context:, project:, source:, **) = project?(context:, project:) && source.level <= context.viewer.level
+    def record_observation?(...) = record?(...)
     def current_id(context:, **) = context.viewer.id
     def identity_domain(**) = "league"
 

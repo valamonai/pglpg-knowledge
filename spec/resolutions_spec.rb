@@ -99,6 +99,21 @@ RSpec.describe Pglpg::Knowledge::PostgresResolutions do
   def graph_count(type) = context.match.node(:node, type).count
   def targets(ref, type) = context.match.node(:r, ref:).out(type, :n).return(:n).to_a.map { |r| r.fetch(:n).ref }
 
+  it "reopens for a refutation and pins it without accepting it as support" do
+    def library.record_observation?(...) = record?(...)
+    accept
+    source = context.insert_node(:SourceRevision)
+    library.sources["challenge"] = CitationExample::Source.new(source, 1)
+    objection = session.record(statement: first.statement, source_revision: "challenge", fields: %w[gallery],
+                               stance: :refutes, mapping: "location/v1", activity: "import", extractor: "inventory/v1")
+    expect(question).to be_pending
+    expect(question.candidates.first.assertion_ids).to eq([first.assertion_id])
+    result = decide(:reaffirm, claims: [first.claim], ids: [support.id], reason: "Verified catalogue")
+    expect(result.assertion_ids).to contain_exactly(first.assertion_id, objection.assertion_id)
+    expect(considered.find_by!(assertion_id: objection.assertion_id.value).accepted).to be(false)
+    expect(question).not_to be_pending
+  end
+
   it "pins the full considered set separately from the selected supporting citations" do
     support
     other
@@ -142,6 +157,45 @@ RSpec.describe Pglpg::Knowledge::PostgresResolutions do
     expect { decide(:dispute, claims: [second.claim]) }.to raise_error(knowledge::InvalidDecision)
     expect(totals).to eq(before)
     expect(pointers).to eq([nil, nil])
+  end
+
+  it "keeps evidence in selection order with an immutable excerpt and the original source version", :concurrent do
+    second_passage = session.locate(material: book, selector: knowledge::Selector.page(2))
+    extra = session.cite(question_id: id, claim: first.claim, reference_id: second_passage.id,
+                         supplied_by: first.assertion_id, stance: :supports)
+    ordered = [support, extra].sort_by { |citation| citation.id.value }.reverse
+    excerpt = +"Stored in the North Hall."
+    evidence = [knowledge::EvidenceSelection.new(citation_id: ordered.first.id, excerpt:),
+                knowledge::EvidenceSelection.new(citation_id: ordered.last.id)]
+    excerpt.replace("Updated after selection")
+    result = session.resolve(question_id: id, token: current.token, action: :accept, claims: [first.claim], evidence:)
+
+    expect(result.citation_ids).to eq(ordered.map(&:id))
+    expect(result.evidence.map(&:citation)).to eq(ordered)
+    expect(result.evidence.map(&:excerpt)).to eq(["Stored in the North Hall.", nil])
+    expect(result.evidence).to be_frozen
+    expect(result.evidence.first.excerpt).to be_frozen
+    expect(result.evidence.first.citation.source_revision).to eq(first.source_revision)
+    expect(result.evidence.first.citation.reference.material).to eq(book)
+    expect(session.resolutions_for(id)).to eq([result])
+    views = session.views(question_id: id)
+    expect(views.accepted.first.citations).to eq(ordered)
+    expect(views.accepted(as_of: result.decided_at).first.citations).to eq(ordered)
+    expect(session.accepted_facts(question_ids: [id]).facts.first.citations).to eq(ordered)
+    expect do
+      db.transaction(requires_new: true) { selections.update_all(excerpt: "Changed") }
+    end.to raise_error(ActiveRecord::StatementInvalid, /immutable/)
+  end
+
+  it "rejects duplicate evidence and competing selection forms" do
+    selection = knowledge::EvidenceSelection.new(citation_id: support.id)
+    args = { question_id: id, token: current.token, action: :accept, claims: [first.claim] }
+    duplicate = selection.with(excerpt: "Another excerpt from the same passage")
+    expect { session.resolve(**args, evidence: [selection, duplicate]) }.to raise_error(knowledge::InvalidDecision)
+    expect do
+      session.resolve(**args, citation_ids: [support.id], evidence: [selection])
+    end.to raise_error(knowledge::InvalidDecision)
+    expect(rows.count).to eq(0)
   end
 
   it "retains the standing answer across a new disagreement, a request and a dispute" do

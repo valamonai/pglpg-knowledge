@@ -140,7 +140,7 @@ module Pglpg
       def recorded_question(row, pairs, context:, project:, domain:, registry:)
         review = QuestionReview.new(registry, domain, @provenance, nil, context:, project:)
         question = review.build([row], { row.id => pairs.values }).first
-        question if question && question.candidates.sum { |candidate| candidate.assertion_ids.size } == pairs.size
+        question if question && question.candidates.sum { |candidate| candidate.observation_ids.size } == pairs.size
       end
 
       # Membership alone cannot distinguish retirement from lost visibility.
@@ -166,6 +166,20 @@ module Pglpg
         raise AccessDenied unless row.lock.first&.id == id.value
 
         yield -> { row.update_all("lock_version = lock_version + 1") }
+      end
+
+      def with_assertion_evidence_lock(id, context:, domain:)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+
+        link = @contributions.lock.find_by(assertion_id: id.value.to_i)
+        return yield unless link&.membership_id
+
+        membership = @memberships.find(link.membership_id)
+        with_evidence_lock(QuestionId.new(membership.question_id), context:, domain:) do |touch|
+          result = yield
+          touch.call
+          result
+        end
       end
 
       def fetch(operation:, filters:, context:, project:, domain:, registry:, assertions:, citations: nil,
@@ -252,7 +266,7 @@ module Pglpg
         links = @contributions.where(membership_id: members.keys).order(:assertion_id).pluck(:assertion_id, :membership_id)
         by_id = links.to_h { |id, member| [AssertionId.new(id), members.fetch(member)] }
         groups = Hash.new { |h, k| h[k] = [] }
-        assertions.each_current(by_id.keys) do |assertion, claim|
+        assertions.each_reviewable(by_id.keys) do |assertion, claim|
           member = by_id.fetch(assertion.assertion_id)
           next unless member.claim_id == claim.ref.id && current?(assertion, **scope)
 

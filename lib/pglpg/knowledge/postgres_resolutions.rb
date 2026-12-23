@@ -43,13 +43,25 @@ module Pglpg
           end
           connection.create_table(selections, id: false) do |t|
             t.uuid :resolution_id, :citation_id, null: false
+            t.integer :position, null: false
+            t.text :excerpt
             t.index %i[resolution_id citation_id], unique: true
+            t.index %i[resolution_id position], unique: true
             t.index :citation_id
             t.foreign_key resolutions, column: :resolution_id, deferrable: :deferred
             t.foreign_key citations, column: :citation_id
           end
           names.each { |name| ImmutableTable.protect!(connection, name) }
           seal_inputs!(connection, *names)
+        end
+      end
+
+      # Legacy decisions retain the citation-ID order previously used to read them.
+      def self.add_ordered_evidence!(connection, selections:)
+        connection.transaction(requires_new: true) do
+          connection.add_column(selections, :position, :integer)
+          connection.add_column(selections, :excerpt, :text)
+          connection.add_index(selections, %i[resolution_id position], unique: true)
         end
       end
 
@@ -117,17 +129,19 @@ module Pglpg
         OpenSSL::HMAC.hexdigest("SHA256", @secret, JSON.generate([1, revision, @dispute_reason, parts])).freeze
       end
 
-      def append(question:, claims:, citations:, **attrs)
+      def append(question:, claims:, evidence:, **attrs)
         position = @rows.where(question_id: question.id.value).maximum(:position).to_i + 1
         id = SecureRandom.uuid
         inputs = question.candidates.flat_map do |candidate|
-          candidate.assertion_ids.map do |assertion_id|
+          candidate.observation_ids.map do |assertion_id|
             { resolution_id: id, assertion_id: assertion_id.value.to_i, claim_id: candidate.claim.id,
-              accepted: claims.include?(candidate.claim) }
+              accepted: claims.include?(candidate.claim) && !candidate.refutation_ids.include?(assertion_id) }
           end
         end
         @considered.insert_all!(inputs)
-        @selections.insert_all!(citations.map { |item| { resolution_id: id, citation_id: item.id.value } })
+        @selections.insert_all!(evidence.map.with_index do |item, position|
+          { resolution_id: id, citation_id: item.citation_id.value, position:, excerpt: item.excerpt }
+        end)
         # Let PostgreSQL stamp the decision using the same clock as assertions.
         @rows.insert_all!([{ **attrs, id:, question_id: question.id.value, position: }], record_timestamps: false)
         id
@@ -151,7 +165,9 @@ module Pglpg
              .pluck(:question_id, :id).group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
       end
 
-      Event = Data.define(:row, :inputs, :ids, :links) do
+      Event = Data.define(:row, :inputs, :evidence, :links) do
+        def ids = evidence.map(&:citation_id).freeze
+
         def projection(claims, citations)
           ref, accepted, selected = links
           return unless exact?(ref, accepted, claims) && exact?(ref, selected, citations.map(&:ref))
@@ -178,13 +194,15 @@ module Pglpg
 
         inputs = @considered.where(resolution_id: paths.keys).order(:assertion_id)
                             .pluck(:resolution_id, :assertion_id, :claim_id, :accepted).group_by(&:first)
-        selections = @selections.where(resolution_id: paths.keys).order(:citation_id)
-                                .pluck(:resolution_id, :citation_id).group_by(&:first)
+        selections = @selections.where(resolution_id: paths.keys).order(:position, :citation_id)
+                                .pluck(:resolution_id, :citation_id, :excerpt).group_by(&:first)
         rows.each_with_object({}) do |row, result|
           next unless paths.key?(row.id)
 
-          ids = selections.fetch(row.id, []).map { |_, key| CitationId.new(key) }
-          result[row.id] = Event.new(row, inputs.fetch(row.id, []).map { |item| item.drop(1) }, ids, paths.fetch(row.id))
+          evidence = selections.fetch(row.id, []).map do |_, key, excerpt|
+            EvidenceSelection.new(citation_id: CitationId.new(key), excerpt:)
+          end.freeze
+          result[row.id] = Event.new(row, inputs.fetch(row.id, []).map { |item| item.drop(1) }, evidence, paths.fetch(row.id))
         end
       end
 
