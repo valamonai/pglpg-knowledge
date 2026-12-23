@@ -75,6 +75,27 @@ RSpec.describe Pglpg::Knowledge::Views do
     end
   end
 
+  it "looks up private identities and incoming edges only through a trusted context" do
+    directory = Pglpg::Knowledge::PostgresGraphDirectory
+    expect { directory.new(context) }.to raise_error(knowledge::AccessDenied)
+    klass = Class.new(Pglpg::Context) do
+      def unfiltered_knowledge_graph? = true
+    end
+    expect { directory.new(klass.new(ViewExample::Graph, ReferenceExample::Viewer.new("reader", 1, false))) }
+      .to raise_error(Pglpg::NotTrusted)
+    lookup = directory.new(klass.new(ViewExample::Graph, context.viewer))
+    name = "King's Field"
+    venue = fixture.venue(name)
+    expect(lookup.refs(label: :Venue, property: :name, values: [name, "unknown"])).to eq(name => venue)
+    expect(lookup.values(property: :name, refs: [venue])).to eq(venue => name)
+    expect { lookup.values(property: :name, refs: [CollectionExample::Artwork]) }.to raise_error(ArgumentError)
+    item = fixture.report("directory", property: :played_at, value: venue)
+    sql = lookup.incoming_ids_sql(targets: [item.claim], types: [:ASSERTS])
+    expect(db.lease_connection.select_values(sql)).to eq([item.source.id])
+    fixture.venue(name)
+    expect { lookup.refs(label: :Venue, property: :name, values: [name]) }.to raise_error(knowledge::AdapterError)
+  end
+
   def compare_latest
     review = session.review(id)
     current = venues.reviews.fetch(0)

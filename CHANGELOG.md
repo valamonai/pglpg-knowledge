@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.9 (2026-12-23)
+
+Add batched private graph identity lookups, optional bounded retention, nonblocking journal invalidation and first-write cursor creation after schema-only restores. Reinstall disposable journals to use the new schema.
+
 ## 0.3.0.pre.8 (2026-12-23)
 
 Add optional PostgreSQL change batches for incremental snapshot refresh. Reuse graph references within authorized reads and reduce allocations during locked review and resolution.
