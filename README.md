@@ -225,3 +225,32 @@ Classify drafts and every unproven row with the ordinary session. A missing
 proof never establishes that a question is hidden. Ignore the shortcut if
 the result reaches the scan limit. Rebuild these disposable tables after
 changing canonical format or installing a different identity policy.
+Use `backfill(connection, assertions: table_name)` to restore missing
+witnesses under the same policy.
+
+For a mixed queue, pass a `PostgresSingleAcceptance` to `scan` as
+`acceptances:`. Supply resolution, considered-input, selection and
+citation models, an authorized session and a policy-scoped attachment
+relation exposing `source_revision` and `version_id`. This optional proof
+requires immutable ledgers and a host that permits decisions and citations
+on those authorized inputs. It verifies the current sole input, actor,
+project, evidence, reference pin, supplying source and exact graph paths.
+The optional third column is a verified material version. Recheck storage
+availability on reuse and invalidate on every path or policy change.
+The native `Review#single_acceptance_material` checks the analogous simple
+case on an already verified review. Complex decisions use live reads.
+
+`PostgresFactCandidates` generates private candidate SQL for trusted
+relations. The claims relation supplies subject_id, claim_id, proof_id and
+clearance. The records relation supplies id and uid. Never expose raw
+candidates as accepted facts. `ExactDayIndex` takes these rows, the set of
+proved question IDs and the reader's clearance. Read `needs_verification`
+through a native session before counting or ordering the page. Cache only
+for the exact viewer, policy, source scope, clearance and journal revision.
+
+A host supplying `allowed_assertion_rows` must authorize the partitioned
+rows just as it authorizes assertion IDs. Opt in to `host_savepoint: true`
+only if the host always wraps each write in a savepoint on the graph
+connection and propagates exceptions. `insert_bound_contributions: true`
+lets new assertions bind directly under the question lock. Replays retain
+their serialized membership lookup.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0.pre.11 (2026-12-24)
+
+Add single-acceptance verification, calendar-day indexing and recovery of
+missing scalar witnesses. Limit provenance reads to relevant sources.
+Allow cooperating hosts to share authorization reads and transaction
+boundaries and bind new contributions without a redundant update.
+
 ## 0.3.0.pre.10 (2026-12-24)
 
 Add revision-bound PostgreSQL queue checkpoints and authorized scalar support scans. Batch verification for default PostgreSQL assertion writes, reuse scoped review inputs and avoid redundant locks for newly inserted questions. Add an optional host callback for review rows.

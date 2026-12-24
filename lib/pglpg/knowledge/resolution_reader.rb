@@ -31,6 +31,24 @@ module Pglpg
     end
 
     Review = Data.define(:question, :citations, :latest, :effective, :token) do
+      # An already authorized review can supply the same narrow proof for
+      # typed relations and other values that a scalar scan cannot classify.
+      def single_acceptance_material
+        return unless effective && latest&.id == effective.id && effective.action == :accept
+        return unless effective.evidence.one? && question.candidates.one?
+
+        candidate = question.candidates.first
+        return unless candidate.assertion_ids.one? && candidate.refutation_ids.empty?
+        return unless effective.claims == [candidate.claim] &&
+                      effective.considered == {candidate.assertion_ids.first => candidate.claim}
+
+        citation = effective.evidence.first.citation
+        return unless citation.stance == :supports && citation.claim == candidate.claim &&
+                      citation.supplied_by == candidate.assertion_ids.first
+
+        citation.reference.material
+      end
+
       def inspect = "#<Review>"
       alias to_s inspect
     end

@@ -47,9 +47,9 @@ module Pglpg
         prepared = prepare_record(**attributes)
         write do |audit|
           source = source!(revision)
-          item, storage, created, attrs = append_record(source, revision, prepared)
+          item, storage, created, attrs, row = append_record(source, revision, prepared)
           @store.projection.insert(@context, item, attrs:) if created
-          verify!(item, storage)
+          verify!(item, storage, row:)
           index_and_audit(item, storage, created, audit)
         end
       end
@@ -136,10 +136,7 @@ module Pglpg
       end
 
       def verify_many(ids, historical:)
-        allowed = @host.permissions.allowed_ids(**@scope, kind: :assertions, ids: ids.freeze)
-        raise AccessDenied unless allowed.is_a?(Array) && (allowed - ids).empty?
-
-        rows = @store.lookup_many(allowed, context: @context, **@partition).to_a
+        rows = permitted_rows(ids.freeze)
         sources = @session.sources(rows.map(&:source_revision))
         rows.select! { |row| sources.key?(row.source_revision) }
         projection = @store.projection
@@ -160,7 +157,32 @@ module Pglpg
         end
       end
 
-      private :each_verified, :verify_many
+      def permitted_rows(ids)
+        if row_permissions?
+          rows = @store.lookup_many(ids, context: @context, **@partition).to_a
+          return filter_rows(rows)
+        end
+
+        allowed = @host.permissions.allowed_ids(**@scope, kind: :assertions, ids:)
+        raise AccessDenied unless allowed.is_a?(Array) && (allowed - ids).empty?
+
+        @store.lookup_many(allowed, context: @context, **@partition).to_a
+      end
+
+      # An optional policy can filter the rows already fetched in the active
+      # partition. Only persisted row objects from the store reach verification.
+      def filter_rows(rows)
+        allowed = @host.permissions.allowed_assertion_rows(**@scope, rows: rows.freeze)
+        raise AccessDenied unless allowed.is_a?(Array) && (allowed - rows).empty?
+
+        rows & allowed
+      end
+
+      def row_permissions?
+        @store.instance_of?(PostgresAssertions) && @host.permissions.respond_to?(:allowed_assertion_rows)
+      end
+
+      private :each_verified, :verify_many, :permitted_rows, :filter_rows, :row_permissions?
 
       def reproject(id)
         write do |audit|
@@ -207,9 +229,10 @@ module Pglpg
         actor = token(@host.actors.current_id(**@scope))
         storage, attrs = projection(source)
         claim = storage.find_or_create(candidate)
+        encoded = Statements::Codec.dump(candidate)
         row, created = @store.append(
           @partition.merge(source_revision: revision, source_id: source.ref.id, claim_id: claim.id,
-                           statement_json: Statements::Codec.dump(candidate), actor_id: actor, **fields, **times, **observation)
+                           statement_json: encoded, actor_id: actor, **fields, **times, **observation)
         )
         # Preserve the actor and activity of the first import on retry.
         unless row.source_revision == revision && row.source_id == source.ref.id && row.claim_id == claim.id &&
@@ -218,7 +241,7 @@ module Pglpg
           raise AccessDenied
         end
 
-        [materialize(row), storage, created, attrs]
+        [materialize(row, statements: { encoded => candidate }, observation:), storage, created, attrs, row]
       end
 
       def append_batch(source, revision, records, audit)
@@ -250,7 +273,7 @@ module Pglpg
       end
 
       def index_and_audit(assertion, storage, created, audit)
-        changed = index(assertion, storage)
+        changed = index(assertion, storage, newly_recorded: created)
         if created || changed
           action = created ? :assertion_recorded : :question_reindexed
           audit.call({ action:, assertion_id: assertion.assertion_id }.freeze)
@@ -317,14 +340,14 @@ module Pglpg
         items.each do |item|
           raise AccessDenied unless edges[item.assertion_id.value.to_i] == [item.source, item.claim]
 
-          index(item, bound)
+          index(item, bound, newly_recorded: true)
           audit.call({ action: :assertion_recorded, assertion_id: item.assertion_id }.freeze)
         end
         items
       end
 
-      def index(assertion, storage)
-        @questions&.sync(assertion, **@scope, domain: @domain) do
+      def index(assertion, storage, newly_recorded: false)
+        @questions&.sync(assertion, **@scope, domain: @domain, newly_recorded:) do
           claim = resolve(assertion, storage)
           [claim, @session.keys(claim.statement).scope]
         end
@@ -503,7 +526,7 @@ module Pglpg
         materialize(row)
       end
 
-      def materialize(row, statements: {}, refs: {})
+      def materialize(row, statements: {}, refs: {}, observation: nil)
         encoded = row.statement_json
         statement = statements.fetch(encoded) { statements[encoded] = Statements::Codec.load(encoded, vocabulary: @vocabulary) }
         source_id = row.source_id
@@ -516,7 +539,7 @@ module Pglpg
           fields: row.fields.map { |field| -field }.freeze, mapping: -row.mapping, actor_id: -row.actor_id,
           activity: -row.activity, extractor: -row.extractor, created_at: row.created_at.dup.freeze,
           event_at: row.event_at&.dup&.freeze, observed_through: row.observed_through&.dup&.freeze,
-          **stored_observation(row)
+          **(observation || stored_observation(row))
         )
       rescue Statements::ValidationError
         raise AccessDenied, "assertion unavailable", cause: nil
@@ -537,13 +560,21 @@ module Pglpg
       end
 
       def canonical!(storage, ref)
-        raise AccessDenied unless @context.find(ref)&.label?(:CanonicalStatement)
-
-        storage.find(ref) or raise AccessDenied
+        record = if @store.instance_of?(PostgresAssertions)
+                   graph_storage = Statements::GraphStorage.new(domain: @domain)
+                   graph_storage.find_canonical_many(@context, [ref], vocabulary: @vocabulary)[ref]
+                 elsif @context.find(ref)&.label?(:CanonicalStatement)
+                   storage.find(ref)
+                 end
+        record or raise AccessDenied
       end
 
-      def verify!(assertion, storage)
-        visible!(assertion.assertion_id)
+      def verify!(assertion, storage, row: nil)
+        if row && row_permissions?
+          raise AccessDenied unless @partition.all? { |key, value| row.public_send(key) == value } && filter_rows([row]).one?
+        else
+          visible!(assertion.assertion_id)
+        end
         endpoints = @store.projection.endpoints(@context, assertion.assertion_id)
         raise AccessDenied unless endpoints == [assertion.source, assertion.claim]
 
@@ -555,6 +586,8 @@ module Pglpg
       def verify_identity!(assertion, record, identities: {})
         original = assertion.statement
         recorded = record.statement
+        return if original.equal?(recorded) || (original.value.is_a?(Integer) && original.qualifiers.empty? && original.eql?(recorded))
+
         original_key = identities[original] ||= @vocabulary.identity_key(original, domain: @domain)
         recorded_key = identities[recorded] ||= @vocabulary.identity_key(recorded, domain: @domain)
         raise AccessDenied unless original_key == recorded_key

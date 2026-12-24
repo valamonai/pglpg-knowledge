@@ -11,8 +11,8 @@ module Pglpg
           context.unfiltered_knowledge_graph? == true && Thread.current[ScopedReads::KEY].equal?(context)
       end
 
-      def self.read(context, type, key, ids, outgoing: [], incoming: [])
-        return [] if ids.empty?
+      def self.read(context, type, key, ids, outgoing: [], incoming: [], endpoints: nil)
+        return [] if ids.empty? || endpoints == []
 
         context.trusted_writer
         db = context.graph.connection
@@ -23,11 +23,12 @@ module Pglpg
           next if kinds.empty?
 
           other = column == :source_id ? :target_id : :source_id
+          filter = "AND e.#{other} IN (#{endpoints.map { |id| Integer(id) }.uniq.join(",")})" if endpoints
           branches << <<~SQL
             SELECT items.key, items.id, e.type, t.id, t.properties ->> 'question_id'
             FROM items JOIN #{edges} e ON e.#{column} = items.id
             JOIN #{nodes} t ON t.id = e.#{other}
-            WHERE e.type IN (#{kinds.map { |kind| db.quote(kind.to_s) }.join(",")})
+            WHERE e.type IN (#{kinds.map { |kind| db.quote(kind.to_s) }.join(",")}) #{filter}
           SQL
         end
         property = "properties ->> #{db.quote(key.to_s)}"

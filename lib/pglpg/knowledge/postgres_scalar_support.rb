@@ -64,10 +64,21 @@ module Pglpg
         end
       end
 
+      # Recover lost witnesses from the immutable ledger. This never
+      # publishes a viewer projection or replaces a current witness.
+      def backfill(db, assertions:)
+        raise AdapterError unless @graph.connection.equal?(db)
+        raise ArgumentError unless /\A[a-z][a-z0-9_]{0,50}\z/.match?(assertions.to_s)
+
+        db.execute(insert_sql(db, "public.#{@contributions.quoted_table_name}", assertions))
+      end
+
       # The host provides policy-scoped relations. Subjects expose uid, sources
       # expose revision, and assertions expose a boolean permitted, subject_uid
-      # and property_id in addition to immutable ledger columns.
-      def scan(domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:)
+      # and property_id in addition to immutable ledger columns. With a
+      # single-acceptance reader an optional third column holds the pinned
+      # version for verified acceptances. A false witness is never a denial.
+      def scan(domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:, acceptances: nil)
         db = @graph.connection
         models = [@questions, @memberships, @contributions, subjects.klass, sources.klass, assertions.klass]
         raise AdapterError unless models.all? { |model| model.lease_connection.equal?(db) }
@@ -77,15 +88,23 @@ module Pglpg
         nodes = db.quote_table_name(@graph.nodes_table)
         edges = db.quote_table_name(@graph.edges_table)
         attribute = db.quote(key.to_s)
+        decisions = acceptances&.sql(db, edges:, nodes:, memberships: @memberships.quoted_table_name,
+                                     contributions: @contributions.quoted_table_name, domain:, project:)
+        if decisions
+          decision_join = "LEFT JOIN (#{decisions}) d ON d.question_id = a.id"
+          decision_result = ", CASE WHEN a.valid AND link.source_id = a.source_id AND link.target_id = a.claim_id " \
+                            "AND subject.target_id = a.subject_id THEN d.version_id END AS accepted_version"
+        end
         # Bound the width of intermediate joins. Discard ledger metadata
         # before looking up graph nodes, then discard node properties before
         # checking edges. All stages use the same authorized snapshot.
-        db.select_rows(<<~SQL)
+        sql = <<~SQL
           WITH sources AS MATERIALIZED (#{sources.to_sql}), subjects AS MATERIALIZED (#{subjects.to_sql}),
           proof AS MATERIALIZED (
             SELECT q.id, q.subject_id, a.source_id, a.id AS assertion_id, a.claim_id, a.source_revision, a.subject_uid,
-              (q.latest_resolution_id IS NULL AND q.effective_acceptance_id IS NULL
-              AND a.permitted AND a.claim_id = w.claim_id AND a.stance = 'supports' AND cardinality(a.fields) > 0
+              CASE WHEN q.latest_resolution_id = q.effective_acceptance_id THEN q.latest_resolution_id END AS acceptance_id,
+              (q.latest_resolution_id IS NULL AND q.effective_acceptance_id IS NULL) AS undecided,
+              (a.permitted AND a.claim_id = w.claim_id AND a.stance = 'supports' AND cardinality(a.fields) > 0
               AND a.identity_domain = q.identity_domain AND a.project_key = #{db.quote(project.to_s)}
               AND a.property_id = q.property_id AND m.question_id = q.id AND m.claim_id = w.claim_id
               AND c.membership_id = m.id) AS valid
@@ -96,7 +115,7 @@ module Pglpg
             LEFT JOIN (#{assertions.to_sql}) a ON a.id = w.assertion_id
             WHERE q.identity_domain = #{db.quote(domain)}
           ), visible AS MATERIALIZED (
-            SELECT a.id, a.subject_id, a.source_id, a.assertion_id, a.claim_id,
+            SELECT a.id, a.subject_id, a.source_id, a.assertion_id, a.claim_id, a.undecided,
               (a.valid AND s.revision IS NOT NULL AND i.uid IS NOT NULL
               AND n.properties ->> #{attribute} = i.uid AND n.labels @> ARRAY[#{db.quote(label.to_s)}]::text[]
               AND origin.properties ->> #{attribute} = s.revision
@@ -107,13 +126,26 @@ module Pglpg
             LEFT JOIN #{nodes} n ON n.id = a.subject_id
             LEFT JOIN #{nodes} origin ON origin.id = a.source_id
           )
-          SELECT a.id, (a.valid AND link.source_id = a.source_id AND link.target_id = a.claim_id
-            AND subject.target_id = a.subject_id) AS supported
+          SELECT a.id, (a.undecided AND a.valid AND link.source_id = a.source_id AND link.target_id = a.claim_id
+            AND subject.target_id = a.subject_id) AS supported #{decision_result}
           FROM visible a
+          #{decision_join}
           LEFT JOIN #{edges} link ON link.type = 'ASSERTS' AND (link.properties ->> 'assertion_id')::numeric = a.assertion_id
           LEFT JOIN #{edges} subject ON subject.source_id = a.claim_id AND subject.type = #{db.quote("SUBJECT_#{label}")}
           ORDER BY a.id DESC LIMIT #{limit}
         SQL
+        return db.select_rows(sql) unless decisions
+
+        # Correlated equality checks against the same ledger are easily
+        # estimated as a single match. Repeated scans of materialized proofs
+        # would turn a full enumeration into quadratic work.
+        db.transaction(requires_new: true) do
+          previous = db.select_value("SHOW enable_nestloop")
+          db.execute("SET LOCAL enable_nestloop = off")
+          result = db.select_rows(sql)
+          db.execute("SET LOCAL enable_nestloop = #{db.quote(previous)}")
+          result
+        end
       end
 
       private

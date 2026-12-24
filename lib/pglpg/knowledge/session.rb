@@ -93,6 +93,7 @@ module Pglpg
 
       def locate(material:, selector:) = references.locate(material:, selector:)
       def reference(id) = references.find(id)
+      def references_by_id(ids) = references.find_many(ids)
       def references_for(version_id) = references.for_version(version_id)
 
       def cite(question_id:, claim:, reference_id:, supplied_by:, stance:)
