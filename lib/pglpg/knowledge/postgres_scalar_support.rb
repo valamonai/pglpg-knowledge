@@ -77,32 +77,42 @@ module Pglpg
         nodes = db.quote_table_name(@graph.nodes_table)
         edges = db.quote_table_name(@graph.edges_table)
         attribute = db.quote(key.to_s)
+        # Bound the width of intermediate joins. Discard ledger metadata
+        # before looking up graph nodes, then discard node properties before
+        # checking edges. All stages use the same authorized snapshot.
         db.select_rows(<<~SQL)
-          WITH sources AS MATERIALIZED (#{sources.to_sql}), subjects AS MATERIALIZED (#{subjects.to_sql})
-          SELECT q.id, (q.latest_resolution_id IS NULL AND q.effective_acceptance_id IS NULL
-            AND s.revision IS NOT NULL AND i.uid IS NOT NULL AND a.permitted
-            AND a.claim_id = w.claim_id AND a.stance = 'supports' AND cardinality(a.fields) > 0
-            AND a.identity_domain = q.identity_domain AND a.project_key = #{db.quote(project.to_s)}
-            AND a.property_id = q.property_id AND n.properties ->> #{attribute} = i.uid
-            AND n.labels @> ARRAY[#{db.quote(label.to_s)}]::text[]
-            AND origin.properties ->> #{attribute} = s.revision
-            AND origin.labels @> ARRAY['SourceRevision']::text[]
-            AND link.source_id = origin.id AND link.target_id = a.claim_id
-            AND subject.target_id = q.subject_id AND m.question_id = q.id AND m.claim_id = w.claim_id
-            AND c.membership_id = m.id) AS supported
-          FROM #{@questions.quoted_table_name} q
-          LEFT JOIN #{@table} w ON w.question_id = q.id
-          LEFT JOIN #{@memberships.quoted_table_name} m ON m.id = w.membership_id
-          LEFT JOIN #{@contributions.quoted_table_name} c ON c.assertion_id = w.assertion_id
-          LEFT JOIN (#{assertions.to_sql}) a ON a.id = w.assertion_id
-          LEFT JOIN sources s ON s.revision = a.source_revision
-          LEFT JOIN subjects i ON i.uid = a.subject_uid
-          LEFT JOIN #{nodes} n ON n.id = q.subject_id
-          LEFT JOIN #{nodes} origin ON origin.id = a.source_id
-          LEFT JOIN #{edges} link ON link.type = 'ASSERTS' AND (link.properties ->> 'assertion_id')::numeric = a.id
+          WITH sources AS MATERIALIZED (#{sources.to_sql}), subjects AS MATERIALIZED (#{subjects.to_sql}),
+          proof AS MATERIALIZED (
+            SELECT q.id, q.subject_id, a.source_id, a.id AS assertion_id, a.claim_id, a.source_revision, a.subject_uid,
+              (q.latest_resolution_id IS NULL AND q.effective_acceptance_id IS NULL
+              AND a.permitted AND a.claim_id = w.claim_id AND a.stance = 'supports' AND cardinality(a.fields) > 0
+              AND a.identity_domain = q.identity_domain AND a.project_key = #{db.quote(project.to_s)}
+              AND a.property_id = q.property_id AND m.question_id = q.id AND m.claim_id = w.claim_id
+              AND c.membership_id = m.id) AS valid
+            FROM #{@questions.quoted_table_name} q
+            LEFT JOIN #{@table} w ON w.question_id = q.id
+            LEFT JOIN #{@memberships.quoted_table_name} m ON m.id = w.membership_id
+            LEFT JOIN #{@contributions.quoted_table_name} c ON c.assertion_id = w.assertion_id
+            LEFT JOIN (#{assertions.to_sql}) a ON a.id = w.assertion_id
+            WHERE q.identity_domain = #{db.quote(domain)}
+          ), visible AS MATERIALIZED (
+            SELECT a.id, a.subject_id, a.source_id, a.assertion_id, a.claim_id,
+              (a.valid AND s.revision IS NOT NULL AND i.uid IS NOT NULL
+              AND n.properties ->> #{attribute} = i.uid AND n.labels @> ARRAY[#{db.quote(label.to_s)}]::text[]
+              AND origin.properties ->> #{attribute} = s.revision
+              AND origin.labels @> ARRAY['SourceRevision']::text[]) AS valid
+            FROM proof a
+            LEFT JOIN sources s ON s.revision = a.source_revision
+            LEFT JOIN subjects i ON i.uid = a.subject_uid
+            LEFT JOIN #{nodes} n ON n.id = a.subject_id
+            LEFT JOIN #{nodes} origin ON origin.id = a.source_id
+          )
+          SELECT a.id, (a.valid AND link.source_id = a.source_id AND link.target_id = a.claim_id
+            AND subject.target_id = a.subject_id) AS supported
+          FROM visible a
+          LEFT JOIN #{edges} link ON link.type = 'ASSERTS' AND (link.properties ->> 'assertion_id')::numeric = a.assertion_id
           LEFT JOIN #{edges} subject ON subject.source_id = a.claim_id AND subject.type = #{db.quote("SUBJECT_#{label}")}
-          WHERE q.identity_domain = #{db.quote(domain)}
-          ORDER BY q.id DESC LIMIT #{limit}
+          ORDER BY a.id DESC LIMIT #{limit}
         SQL
       end
 
