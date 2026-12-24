@@ -187,6 +187,10 @@ module Pglpg
         end
       end
 
+      def history_exists(question_id)
+        @rows.where(@rows.arel_table[:question_id].eq(question_id)).arel.exists
+      end
+
       def timeline(question_ids, through:)
         rows = @rows.where(question_id: question_ids)
         rows = rows.where(created_at: ..through) if through

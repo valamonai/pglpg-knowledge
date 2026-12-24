@@ -16,6 +16,10 @@ module TournamentExample
       qualifier :team, :concept, scope: :required
       qualifier :period, :string, scope: :required
     end
+    property :attendance do
+      subject :Match
+      datatype :quantity, integer: true, minimum: 0
+    end
     property :participant do
       subject :Match
       object :Player
@@ -30,6 +34,7 @@ module TournamentExample
       constraint :required_qualifier, :scorecard, on: :publishing
       constraint :citation_required, on: %i[acceptance publishing]
     end
+    single :attendance
     multiple :participant
   end
 

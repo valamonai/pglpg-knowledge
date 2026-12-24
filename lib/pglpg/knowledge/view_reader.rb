@@ -19,11 +19,17 @@ module Pglpg
         end
       end
 
-      def review_with_history(id, history:)
+      def review_with_history(id, history:, statement: nil)
         @store.transaction(@context) do
           authorize_scope!
 
-          row = @host.questions.review_row(id, context: @context, domain: @domain)
+          options = { context: @context, domain: @domain, history_store: history ? @store : nil }
+          row = if statement
+            key = @session.keys(statement).scope
+            @host.questions.review_row_for(statement, key, **options)
+          else
+            @host.questions.review_row(id, **options)
+          end
           next unless row
 
           batch = load_current([row])
@@ -35,7 +41,7 @@ module Pglpg
           view = current_view(question, row, batch.sources, citations)
           token = signature(row, view.question, citations, view.latest, view.effective)
           review = Review.new(view.question, citations, view.latest, view.effective, token)
-          timeline = history ? history_for(row, batch:, review:) : [].freeze
+          timeline = history && row.knowledge_has_history ? history_for(row, batch:, review:) : [].freeze
           ReviewWithHistory.new(review, view, timeline, observations_for(question, batch.sources))
         end
       end

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0.pre.10 (2026-12-24)
+
+Add revision-bound PostgreSQL queue checkpoints and authorized scalar support scans. Batch verification for default PostgreSQL assertion writes, reuse scoped review inputs and avoid redundant locks for newly inserted questions. Add an optional host callback for review rows.
+
 ## 0.3.0.pre.9 (2026-12-23)
 
 Add batched private graph identity lookups, optional bounded retention, nonblocking journal invalidation and first-write cursor creation after schema-only restores. Reinstall disposable journals to use the new schema.

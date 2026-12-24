@@ -62,6 +62,24 @@ RSpec.describe "recording several statements from one revision" do
     expect(totals).to eq([2, 2, 2, 2])
   end
 
+  it "returns the same assertion twice for identical observations in a single batch" do
+    records.first.merge!(import_key: "first", stance: :supports)
+    first, repeated = session.record_many(source_revision: revision, records: [records.first, records.first.dup])
+    expect(repeated).to eq(first)
+    expect(totals).to eq([1, 1, 1, 1])
+  end
+
+  it "rolls back all observations when an appended assertion is hidden" do
+    records.first[:import_key] = "first"
+    records.last[:import_key] = "second"
+    allow(host).to receive(:allowed_ids).and_wrap_original do |authorize, kind:, ids:, **scope|
+      granted = authorize.call(kind:, ids:, **scope)
+      kind == :assertions ? granted.take(1) : granted
+    end
+    expect { session.record_many(source_revision: revision, records:) }.to raise_error(Pglpg::Knowledge::AccessDenied)
+    expect(totals).to eq([0, 0, 0, 0])
+  end
+
   it "rolls back every observation when writing a later audit fails" do
     records.first[:import_key] = "first"
     records.last[:import_key] = "second"

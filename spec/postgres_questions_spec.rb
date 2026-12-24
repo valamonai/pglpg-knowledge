@@ -49,13 +49,19 @@ RSpec.describe Pglpg::Knowledge::PostgresQuestions do
     first = ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { record }
     expect(selects).not_to include(match(/FROM "score_contributions".*FOR UPDATE/))
     expect(selects).not_to include(match(/FROM "score_questions".*"scope_digest"/))
+    expect(selects).not_to include(match(/FROM "score_questions".*FOR UPDATE/))
+    expect(selects).not_to include(match(/FROM "score_memberships"/))
+
+    selects.clear
+    ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { publish_card("matching", count(5)) }
+    expect(selects).to include(match(/FROM "score_questions".*FOR UPDATE/))
 
     selects.clear
     ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { session.reproject(first.assertion_id) }
     expect(selects).to include(match(/FROM "score_contributions".*FOR UPDATE/))
     expect(selects).to include(match(/FROM "score_questions".*"scope_digest"/))
-    expect(sizes).to eq([1, 1, 1])
-    expect(questions.first.lock_version).to eq(1)
+    expect(sizes).to eq([1, 1, 2])
+    expect(questions.first.lock_version).to eq(2)
   end
 
   it "rejects a fresh contribution hidden by the active model scope" do

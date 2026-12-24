@@ -42,58 +42,20 @@ module Pglpg
         @partition = { identity_domain: domain, project_key: token(scope.fetch(:project)) }.freeze
       end
 
-      def record(statement:, source_revision:, fields:, mapping:, activity:, extractor:, event_at: nil,
-                 observed_through: nil, stance: nil, confidence: nil, observed_at: nil, locators: [],
-                 import_key: nil, metadata: {})
-        times = { event_at: instant(event_at), observed_through: instant(observed_through) }.freeze
-        observation = normalize_observation(stance:, confidence:, observed_at:, locators:, import_key:, metadata:)
-        raise ArgumentError, "supply at least one source field" unless fields.is_a?(Array) && !fields.empty?
-
-        fields = fields.map { |field| token(field) }.freeze
-        mapping = token(mapping)
+      def record(source_revision:, **attributes)
         revision = token(source_revision)
-        activity = token(activity)
-        extractor = token(extractor)
+        prepared = prepare_record(**attributes)
         write do |audit|
           source = source!(revision)
-          validation = @session.validate(statement, stage: :ingestion)
-          raise InvalidStatement, validation unless validation.valid?
-
-          candidate = validation.statement
-          allow_write!(source, candidate, mapping, fields, activity, extractor, **times.compact)
-          allow_observation!(source, candidate, observation)
-          actor = token(@host.actors.current_id(**@scope))
-          storage, attrs = projection(source)
-          claim = storage.find_or_create(candidate)
-          row, created = @store.append(
-            @partition.merge(source_revision: revision, source_id: source.ref.id, claim_id: claim.id,
-                             statement_json: Statements::Codec.dump(candidate), mapping:, actor_id: actor,
-                             activity:, extractor:, fields:, **times, **observation)
-          )
-          # A retry may run under a new actor/activity. The original stays
-          # authoritative. Changed inputs require a new revision or mapping.
-          unless row.source_revision == revision && row.mapping == mapping &&
-                 row.source_id == source.ref.id && row.claim_id == claim.id &&
-                 row.fields == fields && row.extractor == extractor &&
-                 row.event_at == times[:event_at] && row.observed_through == times[:observed_through] &&
-                 stored_observation(row) == observation
-            raise AccessDenied
-          end
-
-          assertion = materialize(row)
-          @store.projection.insert(@context, assertion, attrs:) if created
-          verify!(assertion, storage)
-          changed = index(assertion, storage)
-          if created || changed
-            action = created ? :assertion_recorded : :question_reindexed
-            audit.call({ action:, assertion_id: assertion.assertion_id }.freeze)
-          end
-          assertion
+          item, storage, created, attrs = append_record(source, revision, prepared)
+          @store.projection.insert(@context, item, attrs:) if created
+          verify!(item, storage)
+          index_and_audit(item, storage, created, audit)
         end
       end
 
-      # One source, project, actor and transaction. Retain scalar recording for
-      # custom projections, canonical reuse and more complex statement shapes.
+      # Default PostgreSQL projections verify the recorded batch together.
+      # Custom stores retain the scalar recording path.
       def record_many(source_revision:, records:)
         raise ArgumentError, "expected 1 to 100 records" unless records.is_a?(Array) && records.size.between?(1, 100)
 
@@ -110,6 +72,7 @@ module Pglpg
             prepared = records.map { |row| prepare_batch_row(source, **row) }
             items = insert_batch(source, revision, prepared, audit)
           end
+          items ||= append_batch(source || source!(revision), revision, records, audit) if batch_store? && records.size > 1
           items || records.map { |row| record(**row, source_revision: revision) }
         end
       end
@@ -222,6 +185,82 @@ module Pglpg
       end
 
       private
+
+      def prepare_record(statement:, fields:, mapping:, activity:, extractor:, event_at: nil, observed_through: nil,
+                         stance: nil, confidence: nil, observed_at: nil, locators: [], import_key: nil, metadata: {})
+        times = { event_at: instant(event_at), observed_through: instant(observed_through) }.freeze
+        observation = normalize_observation(stance:, confidence:, observed_at:, locators:, import_key:, metadata:)
+        raise ArgumentError, "supply at least one source field" unless fields.is_a?(Array) && !fields.empty?
+
+        [statement, { fields: fields.map { |field| token(field) }.freeze, mapping: token(mapping),
+                      activity: token(activity), extractor: token(extractor) }, times, observation]
+      end
+
+      def append_record(source, revision, prepared)
+        statement, fields, times, observation = prepared
+        validation = @session.validate(statement, stage: :ingestion)
+        raise InvalidStatement, validation unless validation.valid?
+
+        candidate = validation.statement
+        allow_write!(source, candidate, *fields.values_at(:mapping, :fields, :activity, :extractor), **times.compact)
+        allow_observation!(source, candidate, observation)
+        actor = token(@host.actors.current_id(**@scope))
+        storage, attrs = projection(source)
+        claim = storage.find_or_create(candidate)
+        row, created = @store.append(
+          @partition.merge(source_revision: revision, source_id: source.ref.id, claim_id: claim.id,
+                           statement_json: Statements::Codec.dump(candidate), actor_id: actor, **fields, **times, **observation)
+        )
+        # Preserve the actor and activity of the first import on retry.
+        unless row.source_revision == revision && row.source_id == source.ref.id && row.claim_id == claim.id &&
+               fields.except(:activity).merge(times).all? { |key, value| row.public_send(key) == value } &&
+               stored_observation(row) == observation
+          raise AccessDenied
+        end
+
+        [materialize(row), storage, created, attrs]
+      end
+
+      def append_batch(source, revision, records, audit)
+        items = records.map { |row| append_record(source, revision, prepare_record(**row)) }
+        inserted = items.filter_map do |item, _, created, attrs|
+          next unless created
+
+          { type: :ASSERTS, from: item.source, to: item.claim,
+            properties: { assertion_id: item.assertion_id.value.to_i }, attrs: }
+        end
+        @context.trusted_writer.insert_edges(inserted) unless inserted.empty?
+
+        ids = items.map { |item, *| item.assertion_id }.uniq.freeze
+        allowed = @host.permissions.allowed_ids(**@scope, kind: :assertions, ids:)
+        raise AccessDenied unless allowed.is_a?(Array) && allowed.size == ids.size && allowed.to_set == ids.to_set
+
+        edges = @store.projection.endpoints_many(@context, ids.map { |id| id.value.to_i })
+        canonical = Statements::GraphStorage.new(domain: @domain).find_canonical_many(
+          @context, items.map { |item, *| item.claim }, vocabulary: @vocabulary
+        )
+        identities = {}
+        items.each do |item, *|
+          claim = canonical[item.claim]
+          raise AccessDenied unless claim && edges[item.assertion_id.value.to_i] == [item.source, item.claim]
+
+          verify_identity!(item, claim, identities:)
+        end
+        items.map { |item, storage, created, _| index_and_audit(item, storage, created, audit) }
+      end
+
+      def index_and_audit(assertion, storage, created, audit)
+        changed = index(assertion, storage)
+        if created || changed
+          action = created ? :assertion_recorded : :question_reindexed
+          audit.call({ action:, assertion_id: assertion.assertion_id }.freeze)
+        end
+        assertion
+      end
+
+      def batch_store?
+        @store.instance_of?(PostgresAssertions) && @store.projection.instance_of?(KeyedEdges)
+      end
 
       def batchable?(records)
         @context.respond_to?(:insert_nodes) && @store.is_a?(PostgresAssertions) &&
