@@ -236,11 +236,15 @@ module Pglpg
         end
         references = @references.find_many(rows.map { |row| ReferenceId.new(row.reference_id) })
         projections = @store.projections(@context, rows) unless draft
-        supplies = @store.supplies(@context, references.values.map(&:material), sources: sources.values.map(&:source))
-        rows.filter_map do |row|
+        inputs = rows.filter_map do |row|
+          assertion = sources[AssertionId.new(row.assertion_id)]
+          [row, assertion] if assertion
+        end
+        suppliers = inputs.map { |_, assertion| assertion.source }.uniq
+        supplies = @store.supplies(@context, references.values.map(&:material), sources: suppliers)
+        inputs.filter_map do |row, assertion|
           question = questions[row.question_id]
           claim = @context.graph.ref(:node, row.claim_id)
-          assertion = sources[AssertionId.new(row.assertion_id)]
           reference = references[ReferenceId.new(row.reference_id)]
           candidate = target(question, claim, assertion, reference)
           next unless candidate

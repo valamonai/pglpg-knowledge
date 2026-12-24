@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0.pre.12 (2026-12-24)
+
+Limit material supply checks to the authorized sources named by the
+citations being read. Preserve the complete set of competing assertions
+for candidate and provenance checks.
+
 ## 0.3.0.pre.11 (2026-12-24)
 
 Add single-acceptance verification, calendar-day indexing and recovery of
