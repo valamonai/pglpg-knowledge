@@ -40,8 +40,9 @@ module Pglpg
         end
       end
 
-      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil, queue: nil, facets: nil, review_inputs: nil)
+      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil, queue: nil, facets: nil, review_inputs: nil, on_review_row: nil)
         @review_inputs = review_inputs
+        @on_review_row = on_review_row
         @questions = questions
         @memberships = memberships
         @contributions = contributions
@@ -67,14 +68,20 @@ module Pglpg
         old = @memberships.find(link.membership_id) if link.membership_id
         if current?(assertion, context:, project:)
           claim, key = yield
-          target = identify(domain, claim.statement, key) if key
+          target, inserted = identify(domain, claim.statement, key) if key
         end
         return false if old.nil? && !target
         return false if target && old&.question_id == target.id && old.claim_id == claim.ref.id
 
-        affected = @questions.where(id: [old&.question_id, target&.id].compact.uniq)
-        affected.order(:id).lock.load
-        member = @memberships.find_or_create_by!(question_id: target.id, claim_id: claim.ref.id) if target
+        ids = [old&.question_id, target&.id].compact.uniq
+        affected = @questions.where(id: ids)
+        # Other transactions cannot see a newly inserted question yet.
+        lock_ids = inserted ? ids - [target.id] : ids
+        @questions.where(id: lock_ids).order(:id).lock.load unless lock_ids.empty?
+        if target
+          attrs = { question_id: target.id, claim_id: claim.ref.id }
+          member = inserted ? @memberships.create!(attrs) : @memberships.find_or_create_by!(attrs)
+        end
         link.update!(membership_id: member&.id)
         old.delete if old && !@contributions.exists?(membership_id: old.id)
         affected.update_all("lock_version = lock_version + 1")
@@ -223,14 +230,38 @@ module Pglpg
         end
       end
 
-      def review_row(id, context:, domain:, lock: false)
+      def review_row(id, context:, domain:, lock: false, history_store: nil)
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
         raise ArgumentError, "expected a QuestionId" unless id.is_a?(QuestionId)
 
         row = @questions.where(id: id.value, identity_domain: domain)
+        row = with_history_presence(row, history_store) if history_store
         result = (lock ? row.lock : row).first
-        result if result && result.id == id.value
+        if result && result.id == id.value
+          @on_review_row&.call(result) if history_store
+          result
+        end
       end
+
+      def review_row_for(statement, key, context:, domain:, history_store: nil)
+        raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+        return unless key
+
+        row = @questions.where(identity_domain: domain, subject_id: statement.subject.id,
+                               property_id: statement.property.to_s, scope_version: key.version,
+                               scope_digest: key.digest, scope_canonical: key.canonical)
+        row = with_history_presence(row, history_store) if history_store
+        result = row.first
+        @on_review_row&.call(result) if history_store && result
+        result
+      end
+
+      def with_history_presence(scope, store)
+        table = @questions.arel_table
+        scope = scope.select(table[Arel.star]) if scope.select_values.empty?
+        scope.select(store.history_exists(table[:id]).as("knowledge_has_history"))
+      end
+      private :with_history_presence
 
       def with_evidence_lock(id, context:, domain:)
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
@@ -327,13 +358,14 @@ module Pglpg
       def identify(domain, statement, key)
         identity = { identity_domain: domain, subject_id: statement.subject.id, property_id: statement.property.to_s,
                      scope_version: key.version, scope_digest: key.digest }
-        row, = PostgresInsert.call(@questions, identity.merge(scope_canonical: key.canonical), unique_by: KEY)
+        row, inserted = PostgresInsert.call(@questions, identity.merge(scope_canonical: key.canonical), unique_by: KEY)
         unless row && identity.all? { |column, value| row.public_send(column) == value }
           row = @questions.uncached { @questions.find_by!(identity) }
+          inserted = false
         end
         raise AccessDenied unless row.scope_canonical == key.canonical
 
-        row
+        [row, inserted]
       end
 
       def eligible(rows, assertions, review, **scope)

@@ -193,3 +193,35 @@ Use `refs(label:, property:, values:)` for unique string properties,
 `values(property:, refs:)` to recover strings, and
 `incoming_ids_sql(targets:, types:)` as a candidate subquery in a host join.
 Always resolve candidates through the authorized session before presentation.
+
+### Sharing an authorized queue
+
+`PostgresQueueProjection.new(table: :queue_checkpoints)` stores descending
+question IDs, exceptional classifications and the exact audience and
+revision. Install it once with `install(connection)`. After committing a
+consistent read, use `publish(connection, snapshot, audience:, revision:,
+classifications:)`. Pass `previous:` and `from:` to advance unchanged order
+without rewriting the ID list. A failed conditional update is a cache miss.
+`fetch(connection, audience:, revision:)` returns the snapshot and
+classifications for an exact match. The default 64 slots bound the number
+of audiences. Set a host limit on enumeration size and protect the table
+from client access. Recheck the revision after reading and authorize each
+displayed page. Include the policy version and viewer in the audience.
+
+`PostgresScalarSupport` is an optional accelerator for unfiltered private
+graphs with immutable assertion rows, UUID questions and integer membership
+and claim IDs. Supply the context, question, membership and contribution
+models and a table name. Call `install(connection, assertions: table_name)`
+in a migration. It checks existing rows and follows inserts and membership
+bindings. It records at most one matching unqualified version-one scalar
+per question. Changes to claim nodes or question identity discard the proof.
+
+Call `scan` inside a repeatable-read or serializable transaction on the
+same connection. Supply policy-scoped subject UIDs and source revisions,
+and a ledger relation with subject_uid, property_id and a boolean permitted
+that includes viewer access, assessment eligibility and supported types.
+Use only when one visible supporting contribution establishes inclusion.
+Classify drafts and every unproven row with the ordinary session. A missing
+proof never establishes that a question is hidden. Ignore the shortcut if
+the result reaches the scan limit. Rebuild these disposable tables after
+changing canonical format or installing a different identity policy.

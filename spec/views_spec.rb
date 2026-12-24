@@ -96,6 +96,25 @@ RSpec.describe Pglpg::Knowledge::Views do
     expect { lookup.refs(label: :Venue, property: :name, values: [name]) }.to raise_error(knowledge::AdapterError)
   end
 
+  it "keeps a single verified scalar witness and discards it on changed scope" do
+    klass = Class.new(Pglpg::Context) do
+      def unfiltered_knowledge_graph? = true
+    end
+    adapter = knowledge::PostgresScalarSupport.new(klass.new(ViewExample::Graph, context.viewer),
+      questions: CitationExample::Question, memberships: CitationExample::Membership,
+      contributions: CitationExample::Contribution, table: :test_witness)
+    connection = db.lease_connection
+    adapter.install(connection, assertions: CitationExample::Assertion.table_name)
+    def library.record_observation?(**) = true
+
+    fixture.report("first", property: :attendance, value: 5, stance: :supports)
+    fixture.report("second", property: :attendance, value: 4, stance: :supports)
+    fixture.report("other", property: :played_at, value: fixture.venue("Park"), stance: :supports)
+    expect(connection.select_value("SELECT COUNT(*) FROM test_witness")).to eq(1)
+    CitationExample::Question.where(property_id: "attendance").update_all(scope_version: 2)
+    expect(connection.select_value("SELECT COUNT(*) FROM test_witness")).to eq(0)
+  end
+
   def compare_latest
     review = session.review(id)
     current = venues.reviews.fetch(0)
@@ -127,6 +146,7 @@ RSpec.describe Pglpg::Knowledge::Views do
     view = session.views(question_id: id)
     batch = session.review_with_history(id)
     expect(batch.review).to eq(session.review(id))
+    expect(session.review_with_history_for(old.statement)).to eq(batch)
     expect(batch.view).to eq(view.reviews.first)
     expect(batch.history).to eq(view.history)
     expect(batch.assertions).to eq(session.assertion_claims([old.assertion_id, updated.assertion_id]))

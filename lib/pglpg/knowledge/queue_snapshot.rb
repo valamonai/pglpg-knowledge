@@ -21,6 +21,20 @@ module Pglpg
         new(ids, audience, token)
       end
 
+      # Only trusted adapters with a complete audience and revision boundary
+      # can supply a pre-authorized enumeration.
+      def self.from_ordered_ids(values, audience:, revision:)
+        raise ArgumentError unless revision.is_a?(String) && !revision.empty?
+        raise ArgumentError unless values.each_cons(2).all? { |left, right| left > right }
+
+        new(values.map { |value| QuestionId.new(value) }, audience, revision)
+      end
+
+      def values = @ids.map(&:value)
+      def same_order?(other) = @ids == other.ordered_ids
+
+      protected def ordered_ids = @ids
+
       def initialize(ids, audience, token)
         raise ArgumentError unless audience.is_a?(String) && !audience.empty?
 

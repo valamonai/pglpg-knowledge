@@ -140,6 +140,10 @@ module Pglpg
         review_reader.review_with_history(question_id, history:)
       end
 
+      def review_with_history_for(statement, history: true)
+        review_reader.review_with_history(nil, history:, statement:)
+      end
+
       # Lock discovery only. Never exposes a token or implies that a
       # previous decision is visible. Includes visible historical suppliers.
       def review_lock_inputs(question_id) = review_reader.review_lock_inputs(question_id)

@@ -27,6 +27,7 @@ module ViewExample
     single :injury_count do
       constraint :citation_required, on: :acceptance
     end
+    single :attendance
     multiple :participant
   end
 
