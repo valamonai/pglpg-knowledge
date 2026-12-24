@@ -121,6 +121,26 @@ RSpec.describe Pglpg::Knowledge::PostgresChangeJournal do
     end
   end
 
+  it "refreshes in place and keeps the visible batch after repeated savepoint rollbacks" do
+    with_journal(retain: 4) do |connection|
+      initial = journal.revision(connection)
+      append(connection, "item", "first")
+      journal.refresh_append_function(connection, retain: 4)
+      100.times do
+        connection.transaction(requires_new: true) do
+          append(connection, "item", "temporary")
+          append(connection, "item", "temporary")
+          raise ActiveRecord::Rollback
+        end
+      end
+      append(connection, "item", "first")
+      append(connection, "item", "last")
+      current = journal.revision(connection)
+      expect(journal.impacts(connection, from: initial, to: current)).to eq("item" => %w[first last])
+      expect(connection.select_value("SELECT count(*) FROM review_journal_changes")).to eq(1)
+    end
+  end
+
   it "restores the previous revision after a savepoint rolls back" do
     with_journal do |connection|
       start = journal.revision(connection)

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0.pre.13 (2026-12-24)
+
+Use a direct lookup for the current change batch and update the tuple
+held by its writer. Refresh the append function in place on an existing
+journal without replacing its history or cursor.
+
 ## 0.3.0.pre.12 (2026-12-24)
 
 Limit material supply checks to the authorized sources named by the
