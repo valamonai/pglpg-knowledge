@@ -33,11 +33,7 @@ module Pglpg
       def append_function = "#{@qualified_name}_append"
 
       def install(connection, retain: nil)
-        unless retain.nil? || (retain.is_a?(Integer) && retain.positive? && retain <= 2**63 - 1)
-          raise ArgumentError, "expected a positive retention count"
-        end
-        raise ArgumentError, "expected an open transaction" unless connection.transaction_open?
-
+        validate_installation!(connection, retain)
         connection.execute(<<~SQL)
           CREATE TABLE #{cursor} (
             singleton boolean PRIMARY KEY DEFAULT TRUE CHECK (singleton),
@@ -58,74 +54,15 @@ module Pglpg
           SELECT coalesce(changes.token, cursor.initial_token) AS token, cursor.position#{overflow_column_sql}
           FROM #{cursor} AS cursor
           LEFT JOIN #{changes} AS changes USING (position);
-
-          CREATE FUNCTION #{append_function}(kind text, keys text[]) RETURNS void
-          LANGUAGE plpgsql SET search_path = pg_catalog AS $$
-          DECLARE
-            writer_id xid8 := pg_current_xact_id();
-            last_change #{changes}%ROWTYPE;
-            next_position bigint;
-            previous_token uuid;
-            batch_impacts jsonb;
-            write_key_count integer := 0;
-            #{"backend integer;" if @nonblocking}
-          BEGIN
-            IF kind IS NULL OR kind = '' THEN RAISE EXCEPTION 'expected a change kind'; END IF;
-            IF kind <> 'invalidate' AND coalesce(cardinality(keys), 0) = 0 THEN RETURN; END IF;
-            IF array_position(keys, NULL) IS NOT NULL THEN kind := 'invalidate'; END IF;
-            #{overflow_write_sql}
-            -- Subsequent writes can reuse the batch until a reader observes its token.
-            SELECT changes.* INTO last_change
-            FROM #{changes} AS changes JOIN #{cursor} USING (position);
-            IF last_change.writer = writer_id
-              AND last_change.token::text IS DISTINCT FROM current_setting('#{observed_setting}', true) THEN
-              IF last_change.impacts ? 'invalidate' OR (last_change.impacts -> kind) @> to_jsonb(keys) THEN
-                -- A read inside a rolled-back savepoint can escape without its observed setting.
-                UPDATE #{changes} SET token = gen_random_uuid() WHERE position = last_change.position;
-                RETURN;
-              END IF;
-              write_key_count := last_change.key_count - coalesce(jsonb_array_length(last_change.impacts -> kind), 0);
-              keys := keys || ARRAY(SELECT jsonb_array_elements_text(last_change.impacts -> kind));
-              batch_impacts := last_change.impacts;
-            ELSE
-              -- This row stays locked through commit, so batch positions follow commit order.
-              -- A schema-only restore has no initial cursor. Allow concurrent
-              -- first writers to bootstrap a single row without a read-side write.
-              IF NOT FOUND THEN
-                INSERT INTO #{cursor} DEFAULT VALUES ON CONFLICT DO NOTHING;
-              END IF;
-              UPDATE #{cursor} SET position = position + 1
-              RETURNING position, initial_token INTO next_position, previous_token;
-              SELECT coalesce(
-                (SELECT token FROM #{changes} WHERE position = next_position - 1),
-                previous_token
-              ) INTO previous_token;
-              batch_impacts := '{}'::jsonb;
-            END IF;
-
-            IF kind <> 'invalidate' THEN
-              SELECT ARRAY(SELECT DISTINCT value FROM unnest(keys) AS value ORDER BY value
-                LIMIT #{@change_limit + 1}) INTO keys;
-              write_key_count := write_key_count + cardinality(keys);
-            END IF;
-            IF kind = 'invalidate' OR write_key_count > #{@change_limit} THEN
-              batch_impacts := '{"invalidate":[]}'::jsonb;
-              write_key_count := 0;
-            ELSE
-              batch_impacts := jsonb_set(batch_impacts, ARRAY[kind], to_jsonb(keys));
-            END IF;
-
-            IF next_position IS NOT NULL THEN
-              INSERT INTO #{changes} (position, previous_token, token, writer, key_count, impacts)
-              VALUES (next_position, previous_token, gen_random_uuid(), writer_id, write_key_count, batch_impacts);
-              #{retention_sql(retain)}
-            ELSE
-              UPDATE #{changes} SET token = gen_random_uuid(), impacts = batch_impacts, key_count = write_key_count
-              WHERE position = last_change.position;
-            END IF;
-          END
-          $$;
         SQL
+        write_append_function(connection, retain:, replace: false)
+      end
+
+      # Update an existing journal in place without dropping its tables, view
+      # or attached triggers. Supply the original configuration and retention.
+      def refresh_append_function(connection, retain: nil)
+        validate_installation!(connection, retain)
+        write_append_function(connection, retain:, replace: true)
       end
 
       def revision(connection)
@@ -175,6 +112,89 @@ module Pglpg
       end
 
       private
+
+      def validate_installation!(connection, retain)
+        unless retain.nil? || (retain.is_a?(Integer) && retain.positive? && retain <= 2**63 - 1)
+          raise ArgumentError, "expected a positive retention count"
+        end
+        raise ArgumentError, "expected an open transaction" unless connection.transaction_open?
+      end
+
+      def write_append_function(connection, retain:, replace:)
+        connection.execute(<<~SQL)
+          CREATE #{"OR REPLACE " if replace}FUNCTION #{append_function}(kind text, keys text[]) RETURNS void
+          LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+          DECLARE
+            writer_id xid8 := pg_current_xact_id();
+            last_change record;
+            next_position bigint;
+            previous_token uuid;
+            batch_impacts jsonb;
+            write_key_count integer := 0;
+            #{"backend integer;" if @nonblocking}
+          BEGIN
+            IF kind IS NULL OR kind = '' THEN RAISE EXCEPTION 'expected a change kind'; END IF;
+            IF kind <> 'invalidate' AND coalesce(cardinality(keys), 0) = 0 THEN RETURN; END IF;
+            IF array_position(keys, NULL) IS NOT NULL THEN kind := 'invalidate'; END IF;
+            #{overflow_write_sql}
+            -- Subsequent writes can reuse the batch until a reader observes its token.
+            -- Look up the head by primary key. The same writer holds the cursor
+            -- lock until commit. Its visible tuple is valid for this call only.
+            SELECT changes.ctid AS slot, changes.writer, changes.token, changes.impacts, changes.key_count
+            INTO last_change FROM #{changes} AS changes
+            WHERE changes.position = (SELECT position FROM #{cursor});
+            IF last_change.writer = writer_id
+              AND last_change.token::text IS DISTINCT FROM current_setting('#{observed_setting}', true) THEN
+              IF last_change.impacts ? 'invalidate' OR (last_change.impacts -> kind) @> to_jsonb(keys) THEN
+                -- A read inside a rolled-back savepoint can escape without its observed setting.
+                UPDATE #{changes} SET token = gen_random_uuid() WHERE ctid = last_change.slot;
+                IF NOT FOUND THEN RAISE EXCEPTION 'missing current journal batch'; END IF;
+                RETURN;
+              END IF;
+              write_key_count := last_change.key_count - coalesce(jsonb_array_length(last_change.impacts -> kind), 0);
+              keys := keys || ARRAY(SELECT jsonb_array_elements_text(last_change.impacts -> kind));
+              batch_impacts := last_change.impacts;
+            ELSE
+              -- This row stays locked through commit, so batch positions follow commit order.
+              -- A schema-only restore has no initial cursor. Allow concurrent
+              -- first writers to bootstrap a single row without a read-side write.
+              IF NOT FOUND THEN
+                INSERT INTO #{cursor} DEFAULT VALUES ON CONFLICT DO NOTHING;
+              END IF;
+              UPDATE #{cursor} SET position = position + 1
+              RETURNING position, initial_token INTO next_position, previous_token;
+              SELECT coalesce(
+                (SELECT token FROM #{changes} WHERE position = next_position - 1),
+                previous_token
+              ) INTO previous_token;
+              batch_impacts := '{}'::jsonb;
+            END IF;
+
+            IF kind <> 'invalidate' THEN
+              SELECT ARRAY(SELECT DISTINCT value FROM unnest(keys) AS value ORDER BY value
+                LIMIT #{@change_limit + 1}) INTO keys;
+              write_key_count := write_key_count + cardinality(keys);
+            END IF;
+            IF kind = 'invalidate' OR write_key_count > #{@change_limit} THEN
+              batch_impacts := '{"invalidate":[]}'::jsonb;
+              write_key_count := 0;
+            ELSE
+              batch_impacts := jsonb_set(batch_impacts, ARRAY[kind], to_jsonb(keys));
+            END IF;
+
+            IF next_position IS NOT NULL THEN
+              INSERT INTO #{changes} (position, previous_token, token, writer, key_count, impacts)
+              VALUES (next_position, previous_token, gen_random_uuid(), writer_id, write_key_count, batch_impacts);
+              #{retention_sql(retain)}
+            ELSE
+              UPDATE #{changes} SET token = gen_random_uuid(), impacts = batch_impacts, key_count = write_key_count
+              WHERE ctid = last_change.slot;
+              IF NOT FOUND THEN RAISE EXCEPTION 'missing current journal batch'; END IF;
+            END IF;
+          END
+          $$;
+        SQL
+      end
 
       def overflow_table_sql
         return unless @nonblocking
