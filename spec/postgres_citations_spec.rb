@@ -133,6 +133,26 @@ RSpec.describe Pglpg::Knowledge::PostgresCitations do
     expect(session.citation(one.id)).to eq(one)
   end
 
+  it "checks supply paths only for assertions referenced by citation rows" do
+    checked_sources = []
+    tracking_store = Class.new(described_class) do
+      define_method(:supplies) do |context, materials, sources:|
+        checked_sources << sources
+        super(context, materials, sources:)
+      end
+    end
+    build_tracker = tracking_store.method(:new)
+    allow(described_class).to receive(:new, &build_tracker)
+
+    second
+    citation = cite(claim: second.claim)
+    expect(reader.citation(citation.id)).to eq(citation)
+    expect(checked_sources.uniq).to eq([[first.source]])
+
+    context.delete_edge(link(first.source, :PROVIDES).ref)
+    expect(reader.citation(citation.id)).to be_nil
+  end
+
   it "rejects unrelated reports, other questions, forged references and noncanonical targets" do
     unrelated = report("other", artwork: context.insert_node(:Artwork), material: book)
     foreign = locate(file("unrelated"), 1)
