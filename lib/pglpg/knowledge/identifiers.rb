@@ -4,12 +4,16 @@ module Pglpg
   module Knowledge
     # Keep opaque logical IDs independent of node and edge representations.
     module Identifier
-      def initialize(value:)
+      def self.normalize(value)
         unless value.is_a?(String) && !value.strip.empty? || value.is_a?(Integer) && value.positive?
           raise ArgumentError, "expected a nonblank string or positive integer"
         end
 
-        super(value: -value.to_s)
+        -value.to_s
+      end
+
+      def initialize(value:)
+        super(value: Identifier.normalize(value))
       end
 
       def to_s = value

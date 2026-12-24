@@ -36,7 +36,7 @@ module Pglpg
         return unless row
 
         ids = JSON.parse(row.first)
-        tabs = JSON.parse(row.last)
+        tabs = JSON.parse(row.last, freeze: true)
         return unless ids.is_a?(Array) && ids.all?(String) && tabs.is_a?(Hash) && tabs.values.all?(String)
 
         [QueueSnapshot.from_ordered_ids(ids, audience:, revision:), tabs.freeze]

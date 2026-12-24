@@ -25,6 +25,26 @@ RSpec.describe Pglpg::Knowledge::QueueSnapshot do
     expect(snapshot.valid?(audience: "reader", revision: "two")).to be(false)
   end
 
+  it "retains immutable values and only wraps the requested identifiers" do
+    input = [+"9", +"7", +"5"]
+    expect(Pglpg::Knowledge::QuestionId).to receive(:new).twice.and_call_original
+    view = described_class.from_ordered_ids(input, audience: "reader", revision: "one")
+    input.first.replace("1")
+    view.values.clear
+    expect(view.values).to eq(%w[9 7 5])
+    expect(view.values).to all(be_frozen)
+    expect(view.page(offset: 1, limit: 2).map(&:value)).to eq(%w[7 5])
+  end
+
+  it "validates each preordered ID and compares its normalized representation" do
+    [nil, "", " ", -1, 0].each do |invalid|
+      expect { described_class.from_ordered_ids([invalid], audience: "reader", revision: "one") }
+        .to raise_error(ArgumentError)
+    end
+    expect { described_class.from_ordered_ids([10, 9], audience: "reader", revision: "one") }
+      .to raise_error(ArgumentError)
+  end
+
   it "rejects invalid pagination and out-of-order streams" do
     [0, 1.5, 501].each { |n| expect { snapshot.page(offset: 0, limit: n) }.to raise_error(ArgumentError) }
     expect { snapshot.page(offset: -1, limit: 1) }.to raise_error(ArgumentError)

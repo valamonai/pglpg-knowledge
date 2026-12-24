@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0.pre.15 (2026-12-24)
+
+Retain normalized ID strings in queue snapshots and construct typed
+identifiers on demand for pages and navigation. Freeze classification
+values when restoring a checkpoint.
+
 ## 0.3.0.pre.14 (2026-12-24)
 
 Prefer point lookups inside the journal append function even when the
