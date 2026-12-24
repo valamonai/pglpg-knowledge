@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0.pre.14 (2026-12-24)
+
+Prefer point lookups inside the journal append function even when the
+table was empty at planning time. Keep these settings local to the call.
+
 ## 0.3.0.pre.13 (2026-12-24)
 
 Use a direct lookup for the current change batch and update the tuple

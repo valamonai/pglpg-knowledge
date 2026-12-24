@@ -121,6 +121,19 @@ RSpec.describe Pglpg::Knowledge::PostgresChangeJournal do
     end
   end
 
+  it "confines point lookup settings to the append function" do
+    with_journal do |connection|
+      connection.execute("SET LOCAL enable_seqscan = on; SET LOCAL jit = on")
+      connection.execute("ANALYZE review_journal_changes")
+      before = journal.revision(connection)
+      append(connection, "item", "first")
+      append(connection, "item", "second")
+      expect(journal.impacts(connection, from: before, to: journal.revision(connection))).to eq("item" => %w[first second])
+      expect(connection.select_value("SHOW enable_seqscan")).to eq("on")
+      expect(connection.select_value("SHOW jit")).to eq("on")
+    end
+  end
+
   it "refreshes in place and keeps the visible batch after repeated savepoint rollbacks" do
     with_journal(retain: 4) do |connection|
       initial = journal.revision(connection)
