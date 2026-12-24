@@ -120,10 +120,13 @@ module Pglpg
         raise ArgumentError, "expected an open transaction" unless connection.transaction_open?
       end
 
+      # The head and tuple lookups always target at most one row. After an
+      # empty-table vacuum, a cached scan can otherwise walk every aborted
+      # version on each append. Keep planner preferences local to this function.
       def write_append_function(connection, retain:, replace:)
         connection.execute(<<~SQL)
           CREATE #{"OR REPLACE " if replace}FUNCTION #{append_function}(kind text, keys text[]) RETURNS void
-          LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+          LANGUAGE plpgsql SET search_path = pg_catalog SET enable_seqscan = off SET jit = off AS $$
           DECLARE
             writer_id xid8 := pg_current_xact_id();
             last_change record;
@@ -142,7 +145,7 @@ module Pglpg
             -- lock until commit. Its visible tuple is valid for this call only.
             SELECT changes.ctid AS slot, changes.writer, changes.token, changes.impacts, changes.key_count
             INTO last_change FROM #{changes} AS changes
-            WHERE changes.position = (SELECT position FROM #{cursor});
+            WHERE changes.position = (SELECT position FROM #{cursor} WHERE singleton);
             IF last_change.writer = writer_id
               AND last_change.token::text IS DISTINCT FROM current_setting('#{observed_setting}', true) THEN
               IF last_change.impacts ? 'invalidate' OR (last_change.impacts -> kind) @> to_jsonb(keys) THEN
