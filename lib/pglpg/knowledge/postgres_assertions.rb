@@ -86,11 +86,12 @@ module Pglpg
 
       attr_reader :projection
 
-      def initialize(model:, redirects: nil, projection: KeyedEdges.new, &attributes)
+      def initialize(model:, redirects: nil, projection: KeyedEdges.new, host_savepoint: false, &attributes)
         @projection = projection
         @model = model
         @attributes = attributes
         @redirects = redirects
+        @host_savepoint = host_savepoint
         freeze
       end
 
@@ -100,7 +101,10 @@ module Pglpg
           raise AdapterError, "the host must open a transaction on the graph connection"
         end
 
-        connection.transaction(requires_new: true) { yield } || raise(AdapterError, "assertion transaction rolled back")
+        # The opt-in host already gives each assertion operation a savepoint
+        # and lets write exceptions propagate through that boundary.
+        result = @host_savepoint ? yield : connection.transaction(requires_new: true) { yield }
+        result || raise(AdapterError, "assertion transaction rolled back")
       end
 
       def attributes(**scope)

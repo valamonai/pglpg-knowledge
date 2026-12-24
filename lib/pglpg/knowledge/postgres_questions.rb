@@ -40,12 +40,14 @@ module Pglpg
         end
       end
 
-      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil, queue: nil, facets: nil, review_inputs: nil, on_review_row: nil)
+      def initialize(questions:, memberships:, contributions:, current:, provenance:, resolution: nil, queue: nil, facets: nil,
+                     review_inputs: nil, on_review_row: nil, insert_bound_contributions: false)
         @review_inputs = review_inputs
         @on_review_row = on_review_row
         @questions = questions
         @memberships = memberships
         @contributions = contributions
+        @insert_bound_contributions = insert_bound_contributions
         @current = current
         @provenance = provenance
         raise ConfigurationError, "expected PostgresQueue" unless queue.nil? || queue.is_a?(PostgresQueue)
@@ -58,8 +60,12 @@ module Pglpg
 
       # Serialize replays of the same assertion before resolving its current
       # revision and subject. Only affected questions are locked, in UUID order.
-      def sync(assertion, context:, project:, domain:)
+      def sync(assertion, context:, project:, domain:, newly_recorded: false, &resolve)
         raise AdapterError, "expected a transaction" unless connection(context).transaction_open?
+
+        if newly_recorded && @insert_bound_contributions && !@contributions.current_scope && !@contributions.default_scopes?
+          return sync_new(assertion, context:, project:, domain:, &resolve)
+        end
 
         id = assertion.assertion_id.value.to_i
         # A newly inserted row is already locked until this transaction ends.
@@ -68,20 +74,20 @@ module Pglpg
         old = @memberships.find(link.membership_id) if link.membership_id
         if current?(assertion, context:, project:)
           claim, key = yield
-          target, inserted = identify(domain, claim.statement, key) if key
+          target, inserted = identify(domain, claim.statement, key, lock: old.nil?) if key
         end
         return false if old.nil? && !target
         return false if target && old&.question_id == target.id && old.claim_id == claim.ref.id
 
         ids = [old&.question_id, target&.id].compact.uniq
         affected = @questions.where(id: ids)
-        # Other transactions cannot see a newly inserted question yet.
-        lock_ids = inserted ? ids - [target.id] : ids
-        @questions.where(id: lock_ids).order(:id).lock.load unless lock_ids.empty?
-        if target
-          attrs = { question_id: target.id, claim_id: claim.ref.id }
-          member = inserted ? @memberships.create!(attrs) : @memberships.find_or_create_by!(attrs)
+        # With no old membership, identify locks the sole affected question.
+        # A moved member still locks both questions in a consistent order.
+        if old
+          lock_ids = inserted ? ids - [target.id] : ids
+          @questions.where(id: lock_ids).order(:id).lock.load
         end
+        member = membership_for(target, claim, inserted:) if target
         link.update!(membership_id: member&.id)
         old.delete if old && !@contributions.exists?(membership_id: old.id)
         affected.update_all("lock_version = lock_version + 1")
@@ -355,12 +361,37 @@ module Pglpg
         end
       end
 
-      def identify(domain, statement, key)
+      # New assertions and their contributions commit in the same transaction.
+      # Hosts may opt in when a contribution can be inserted with its binding
+      # directly, without an intermediate null membership or update callback.
+      def sync_new(assertion, context:, project:, domain:)
+        if current?(assertion, context:, project:)
+          claim, key = yield
+          target, inserted = identify(domain, claim.statement, key, lock: true) if key
+          member = membership_for(target, claim, inserted:) if target
+        end
+
+        id = assertion.assertion_id.value.to_i
+        row, = PostgresInsert.call(@contributions, { assertion_id: id, membership_id: member&.id }, unique_by: :assertion_id)
+        raise AccessDenied unless row&.assertion_id == id && row.membership_id == member&.id
+        return false unless target
+
+        @questions.where(id: target.id).update_all("lock_version = lock_version + 1")
+        true
+      end
+
+      def membership_for(target, claim, inserted:)
+        attrs = { question_id: target.id, claim_id: claim.ref.id }
+        inserted ? @memberships.create!(attrs) : @memberships.find_or_create_by!(attrs)
+      end
+
+      def identify(domain, statement, key, lock:)
         identity = { identity_domain: domain, subject_id: statement.subject.id, property_id: statement.property.to_s,
                      scope_version: key.version, scope_digest: key.digest }
         row, inserted = PostgresInsert.call(@questions, identity.merge(scope_canonical: key.canonical), unique_by: KEY)
         unless row && identity.all? { |column, value| row.public_send(column) == value }
-          row = @questions.uncached { @questions.find_by!(identity) }
+          lookup = lock ? @questions.lock : @questions
+          row = @questions.uncached { lookup.find_by!(identity) }
           inserted = false
         end
         raise AccessDenied unless row.scope_canonical == key.canonical

@@ -163,7 +163,7 @@ module Pglpg
         reference = @references.find(reference_id)
         candidate = target(question, claim, assertion, reference)
         raise AccessDenied unless candidate
-        raise AccessDenied unless @store.supplies(@context, [reference.material]).include?([assertion.source, reference.material.ref])
+        raise AccessDenied unless @store.supplies(@context, [reference.material], sources: [assertion.source]).include?([assertion.source, reference.material.ref])
 
         input = { candidate:, reference:, assertion:, stance: }.freeze
         grant = draft ? :suggest_citation? : :cite?
@@ -236,7 +236,7 @@ module Pglpg
         end
         references = @references.find_many(rows.map { |row| ReferenceId.new(row.reference_id) })
         projections = @store.projections(@context, rows) unless draft
-        supplies = @store.supplies(@context, references.values.map(&:material))
+        supplies = @store.supplies(@context, references.values.map(&:material), sources: sources.values.map(&:source))
         rows.filter_map do |row|
           question = questions[row.question_id]
           claim = @context.graph.ref(:node, row.claim_id)

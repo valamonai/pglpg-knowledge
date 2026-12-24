@@ -113,17 +113,21 @@ module Pglpg
         end
       end
 
-      def supplies(context, materials)
+      def supplies(context, materials, sources:)
+        return Set.new if materials.empty? || sources.empty?
+
         if PrivatePaths.enabled?(context)
-          rows = PrivatePaths.read(context, :MaterialVersion, :version_id, materials.map(&:id).uniq, incoming: [:PROVIDES])
+          rows = PrivatePaths.read(context, :MaterialVersion, :version_id, materials.map(&:id).uniq,
+                                   incoming: [:PROVIDES], endpoints: sources.map(&:id))
           return rows.to_set { |_, node, _, source, _| [context.graph.ref(:node, source), context.graph.ref(:node, node)] }
         end
 
         pairs = Set.new
         size = [500, Pglpg.configuration.max_rows].min
         materials.map(&:id).uniq.each_slice(size) do |ids|
-          query = context.match.node(:version, :MaterialVersion, version_id: ids)
-                         .in(:PROVIDES, :revision).return(:version, :revision).limit(size)
+          query = context.match.node_refs(:revision, sources.uniq)
+                         .out(:PROVIDES, :version, :MaterialVersion, version_id: ids)
+                         .return(:version, :revision).limit(size)
           offset = 0
           loop do
             page = query.offset(offset).to_a

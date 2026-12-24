@@ -64,6 +64,25 @@ RSpec.describe Pglpg::Knowledge::PostgresQuestions do
     expect(questions.first.lock_version).to eq(2)
   end
 
+  it "can insert a fresh contribution with its membership in a single write" do
+    allow(described_class).to receive(:new).and_wrap_original do |build, **options|
+      build.call(**options, insert_bound_contributions: true)
+    end
+    writes = []
+    listener = lambda do |*, payload|
+      sql = payload.fetch(:sql)
+      writes << sql if sql.match?(/(?:INSERT INTO|UPDATE) "score_contributions"/)
+    end
+
+    first = ActiveSupport::Notifications.subscribed(listener, "sql.active_record") { record }
+    expect(writes.size).to eq(1)
+    expect(writes.first).to match(/INSERT INTO "score_contributions" .*"membership_id"/)
+    expect(contributions.find(first.assertion_id.value).membership_id).to eq(memberships.sole.id)
+    expect(session.reproject(first.assertion_id)).to eq(first)
+    expect(questions.sole.lock_version).to eq(1)
+    expect(sizes).to eq([1, 1, 1])
+  end
+
   it "rejects a fresh contribution hidden by the active model scope" do
     contributions.where.not(membership_id: nil).scoping do
       expect { record }.to raise_error(ActiveRecord::RecordNotFound)

@@ -185,6 +185,19 @@ RSpec.describe "Recording assertions" do
     expect(reader.assertion(public_item.assertion_id)).to be_nil
   end
 
+  it "applies a row policy during append and each subsequent batch read" do
+    def host.allowed_assertion_rows(rows:, context:, **)
+      rows.select { |_row| context.viewer.level >= 2 }
+    end
+
+    item = record
+    expect(session.assertion_claims([item.assertion_id]).keys).to eq([item.assertion_id])
+    expect(reader.assertion_claims([item.assertion_id])).to be_empty
+    allow(host).to receive(:allowed_assertion_rows).and_return([])
+    expect { record(source_revision: add_card("excluded")) }.to raise_error(Pglpg::Knowledge::AccessDenied)
+    expect(totals).to eq([1, 1, 1, 1])
+  end
+
   it "keeps a restricted-only claim hidden and refuses to lower its visibility on collision" do
     item = record(source_revision: add_card("restricted", level: 2))
     low = graph.for(viewer: RecordingExample::Viewer.new("low", 1, true))

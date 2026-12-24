@@ -102,11 +102,13 @@ RSpec.describe Pglpg::Knowledge::PostgresResolutions do
   it "reopens for a refutation and pins it without accepting it as support" do
     def library.record_observation?(...) = record?(...)
     accept
+    expect(current.single_acceptance_material).to eq(book)
     source = context.insert_node(:SourceRevision)
     library.sources["challenge"] = CitationExample::Source.new(source, 1)
     objection = session.record(statement: first.statement, source_revision: "challenge", fields: %w[gallery],
                                stance: :refutes, mapping: "location/v1", activity: "import", extractor: "inventory/v1")
     expect(question).to be_pending
+    expect(current.single_acceptance_material).to be_nil
     expect(question.candidates.first.assertion_ids).to eq([first.assertion_id])
     result = decide(:reaffirm, claims: [first.claim], ids: [support.id], reason: "Verified catalogue")
     expect(result.assertion_ids).to contain_exactly(first.assertion_id, objection.assertion_id)
