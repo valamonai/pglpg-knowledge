@@ -34,6 +34,7 @@ RSpec.describe Pglpg::Knowledge::PostgresQueueProjection do
       actual, flags = store.fetch(db, audience: "one", revision: "A")
       expect(actual.values).to eq(previous.values)
       expect(flags).to eq("e" => "draft")
+      expect(flags.fetch("e")).to be_frozen
       expect(store.fetch(db, audience: "two", revision: "A")).to be_nil
       expect(store.fetch(db, audience: "one", revision: "B")).to be_nil
       store.publish(db, checkpoint("two", "A"), audience: "two", revision: "A")

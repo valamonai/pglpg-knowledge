@@ -13,10 +13,10 @@ module Pglpg
         raise AccessDenied unless token.is_a?(String) && !token.empty?
 
         ids = session.each_review_question.filter_map do |item|
-          item.question.id if eligible.call(item)
+          item.question.id.value if eligible.call(item)
         end
         raise StaleReview unless revision.call == token
-        raise ArgumentError unless ids.each_cons(2).all? { |left, right| left.value > right.value }
+        raise ArgumentError unless ids.each_cons(2).all? { |left, right| left > right }
 
         new(ids, audience, token)
       end
@@ -25,12 +25,15 @@ module Pglpg
       # can supply a pre-authorized enumeration.
       def self.from_ordered_ids(values, audience:, revision:)
         raise ArgumentError unless revision.is_a?(String) && !revision.empty?
-        raise ArgumentError unless values.each_cons(2).all? { |left, right| left > right }
+        ids = values.map { |value| Identifier.normalize(value) }
+        raise ArgumentError unless ids.each_cons(2).all? { |left, right| left > right }
 
-        new(values.map { |value| QuestionId.new(value) }, audience, revision)
+        new(ids, audience, revision)
       end
 
-      def values = @ids.map(&:value)
+      # Retain a single frozen string per ID. Materialize typed identifiers
+      # only for the requested page or neighbor, never the entire snapshot.
+      def values = @ids.dup
       def same_order?(other) = @ids == other.ordered_ids
 
       protected def ordered_ids = @ids
@@ -62,11 +65,11 @@ module Pglpg
         affected.uniq.each_slice(100) do |batch|
           visible = session.review_questions(batch)
           batch.each do |id|
-            index = ids.bsearch_index { |other| other.value <= id.value }
-            exists = index && ids[index] == id
+            index = ids.bsearch_index { |other| other <= id.value }
+            exists = index && ids[index] == id.value
             include_id = visible.key?(id) && yield(visible.fetch(id))
             if include_id
-              ids.insert(index || ids.size, id) unless exists
+              ids.insert(index || ids.size, id.value) unless exists
             elsif exists
               ids.delete_at(index)
             end
@@ -82,14 +85,15 @@ module Pglpg
       def page(offset:, limit:)
         raise ArgumentError unless offset.is_a?(Integer) && offset >= 0 && limit.is_a?(Integer) && (1..500).cover?(limit)
 
-        @ids.slice(offset, limit) || []
+        @ids.slice(offset, limit)&.map { |value| QuestionId.new(value) } || []
       end
 
       def following(id)
         raise ArgumentError unless id.is_a?(QuestionId)
 
-        index = @ids.bsearch_index { |item| item.value <= id.value }
-        index && @ids[index] == id ? @ids[index + 1] : @ids.first
+        index = @ids.bsearch_index { |item| item <= id.value }
+        value = index && @ids[index] == id.value ? @ids[index + 1] : @ids.first
+        QuestionId.new(value) if value
       end
     end
   end
