@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0.pre.16 (2026-12-25)
+
+Verify pinned material versions in bounded, viewer-scoped batches. Reuse
+complete results when the host can verify that the authoritative availability
+generation is current. Check live when a proof is unavailable and withhold
+stale results when the generation changes during verification.
+
 ## 0.3.0.pre.15 (2026-12-24)
 
 Retain normalized ID strings in queue snapshots and construct typed
