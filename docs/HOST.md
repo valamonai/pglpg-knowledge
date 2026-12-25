@@ -52,6 +52,8 @@ Availability is established at verification time. For a subsequent fetch or down
 
 A scalar support scan can use `PostgresSingleAcceptance` for a sufficient proof of a single acceptance. The reader checks references through the bound session before joining candidate decisions to the authorized inputs. Scans with more than 1,000 authorized references use a temporary table on the graph connection when the transaction permits it. Small sets and read-only transactions use an inline relation. The temporary relation exists only during the scan and stores the current viewer's verified rows.
 
+Queue checkpoints store canonical lowercase UUIDs in packed form. For maps with more than 1,000 classifications they return an immutable `QueueClassifications` when every key has that form and every classification is a UTF-8 or ASCII string. Use `count_for`, `count_prefix`, and `keys_with_prefix` for counts and membership without building a hash. Use `each_classification(prefix:)` to enumerate distinct classification strings. The prefix key view supports `include?`, `size`, `empty?`, and lazy iteration. Small maps, other key formats, and legacy checkpoints return a frozen hash.
+
 ## Ownership and transaction boundary
 
 | Record | Authoritative writer |

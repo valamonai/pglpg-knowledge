@@ -36,6 +36,24 @@ RSpec.describe Pglpg::Knowledge::QueueSnapshot do
     expect(view.page(offset: 1, limit: 2).map(&:value)).to eq(%w[7 5])
   end
 
+  it "packs UUID orders and refreshes small changes without mutating the previous order" do
+    values = (1..4).reverse_each.map { |id| format("00000000-0000-0000-0000-%012x", id) }
+    view = described_class.from_ordered_ids(values, audience: "reader", revision: "one")
+    removed = Pglpg::Knowledge::QuestionId.new(values[1])
+    added = Pglpg::Knowledge::QuestionId.new("00000000-0000-0000-0000-000000000005")
+    affected = [removed, added]
+    allow(session).to receive(:review_questions).with(affected).and_return(added => true)
+
+    refreshed = view.refresh(session, audience: "reader", from: "one", revision: -> { "two" }, affected:) { true }
+
+    expect(view.values).to eq(values)
+    expect(refreshed.values).to eq([added.value, values[0], values[2], values[3]])
+    expect(refreshed.include?(added)).to be(true)
+    expect(refreshed.include?(removed)).to be(false)
+    expect(refreshed.following(added).value).to eq(values[0])
+    expect(refreshed.same_order?(view)).to be(false)
+  end
+
   it "validates each preordered ID and compares its normalized representation" do
     [nil, "", " ", -1, 0].each do |invalid|
       expect { described_class.from_ordered_ids([invalid], audience: "reader", revision: "one") }

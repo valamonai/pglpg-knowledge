@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0.pre.18 (2026-12-25)
+
+Pack ordered UUID snapshots and dictionary-encode UUID classifications in
+queue checkpoints. Restore packed checkpoints without allocating per-row
+objects. Keep legacy JSON checkpoints readable.
+
 ## 0.3.0.pre.17 (2026-12-25)
 
 Stage large, already-authorized reference sets in a transaction-local
