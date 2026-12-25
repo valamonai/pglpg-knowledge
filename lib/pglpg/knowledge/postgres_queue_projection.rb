@@ -29,6 +29,22 @@ module Pglpg
         SQL
       end
 
+      # Hold the same leased PostgreSQL session through check, build and
+      # publish. Session locks span a read transaction and its later publish.
+      # Use only on session-affine connections outside a caller transaction.
+      def synchronize(db, audience:)
+        raise AdapterError, "expected a leased session outside a transaction" if db.transaction_open?
+        raise ArgumentError unless audience.is_a?(String) && !audience.empty?
+
+        key = Digest::SHA256.digest([@table, audience].join("\0")).unpack1("q>")
+        db.execute("SELECT pg_advisory_lock(#{key}::bigint)")
+        begin
+          yield
+        ensure
+          db.execute("SELECT pg_advisory_unlock(#{key}::bigint)")
+        end
+      end
+
       def fetch(db, audience:, revision:)
         return unless revision.is_a?(String) && !revision.empty?
 

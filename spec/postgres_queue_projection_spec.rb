@@ -43,6 +43,23 @@ RSpec.describe Pglpg::Knowledge::PostgresQueueProjection do
     end
   end
 
+  it "releases the session lock after failures and keeps distinct audiences independent" do
+    with_store do |db|
+      expect do
+        store.synchronize(db, audience: "one") do
+          store.synchronize(db, audience: "two") do
+            expect(db.select_value("SELECT count(*) FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'")).to eq(2)
+            raise "interrupted"
+          end
+        end
+      end.to raise_error("interrupted")
+      expect(db.select_value("SELECT count(*) FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'advisory'")).to eq(0)
+      db.transaction do
+        expect { store.synchronize(db, audience: "one") {} }.to raise_error(Pglpg::Knowledge::AdapterError)
+      end
+    end
+  end
+
   it "advances an unchanged order only from the expected revision" do
     with_store do |db|
       previous = checkpoint("one", "A")

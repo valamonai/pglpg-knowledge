@@ -78,18 +78,20 @@ module Pglpg
       # and property_id in addition to immutable ledger columns. With a
       # single-acceptance reader an optional third column holds the pinned
       # version for verified acceptances. A false witness is never a denial.
-      def scan(domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:, acceptances: nil)
+      def scan(domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:, acceptances: nil, path_index: nil)
         db = @graph.connection
         models = [@questions, @memberships, @contributions, subjects.klass, sources.klass, assertions.klass]
         raise AdapterError unless models.all? { |model| model.lease_connection.equal?(db) }
         raise AdapterError unless db.transaction_open? && %w[repeatable\ read serializable].include?(db.select_value("SHOW transaction_isolation"))
         raise ArgumentError unless limit.is_a?(Integer) && limit.positive?
+        raise ArgumentError if path_index && !path_index.is_a?(PostgresPathIndex)
 
         nodes = db.quote_table_name(@graph.nodes_table)
         edges = db.quote_table_name(@graph.edges_table)
         scope = { edges:, nodes:, memberships: @memberships.quoted_table_name,
                   contributions: @contributions.quoted_table_name, domain:, project: }
-        args = { domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:, nodes:, edges: }
+        args = { domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:, nodes:, edges:, path_index:,
+                 build_token: path_index&.build_token(db) }
         if acceptances.respond_to?(:with_sql)
           acceptances.with_sql(db, **scope) { |decisions| scan_rows(db, decisions:, **args) }
         else
@@ -99,12 +101,18 @@ module Pglpg
 
       private
 
-      def scan_rows(db, decisions:, domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:, nodes:, edges:)
+      def scan_rows(db, decisions:, domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:, nodes:, edges:, path_index:, build_token:)
         attribute = db.quote(key.to_s)
         if decisions
           decision_join = "LEFT JOIN (#{decisions}) d ON d.question_id = a.id"
           decision_result = ", CASE WHEN a.valid AND link.source_id = a.source_id AND link.target_id = a.claim_id " \
                             "AND subject.target_id = a.subject_id THEN d.version_id END AS accepted_version"
+        end
+        if path_index
+          # Persist only graph identities. The reader rechecks the live
+          # question, selected witness, source, subject and material scopes.
+          columns = ", a.assertion_id, a.subject_uid, a.source_revision, a.acceptance_id, a.policy_value"
+          decision_result ||= ", NULL::text AS accepted_version"
         end
         # Bound the width of intermediate joins. Discard ledger metadata
         # before looking up graph nodes, then discard node properties before
@@ -113,6 +121,7 @@ module Pglpg
           WITH sources AS MATERIALIZED (#{sources.to_sql}), subjects AS MATERIALIZED (#{subjects.to_sql}),
           proof AS MATERIALIZED (
             SELECT q.id, q.subject_id, a.source_id, a.id AS assertion_id, a.claim_id, a.source_revision, a.subject_uid,
+              #{path_index ? "a.policy_value" : "NULL::integer"} AS policy_value,
               CASE WHEN q.latest_resolution_id = q.effective_acceptance_id THEN q.latest_resolution_id END AS acceptance_id,
               (q.latest_resolution_id IS NULL AND q.effective_acceptance_id IS NULL) AS undecided,
               (a.permitted AND a.claim_id = w.claim_id AND a.stance = 'supports' AND cardinality(a.fields) > 0
@@ -126,7 +135,7 @@ module Pglpg
             LEFT JOIN (#{assertions.to_sql}) a ON a.id = w.assertion_id
             WHERE q.identity_domain = #{db.quote(domain)}
           ), visible AS MATERIALIZED (
-            SELECT a.id, a.subject_id, a.source_id, a.assertion_id, a.claim_id, a.undecided,
+            SELECT a.id, a.subject_id, a.source_id, a.assertion_id, a.claim_id, a.undecided, a.policy_value, a.subject_uid, a.source_revision, a.acceptance_id,
               (a.valid AND s.revision IS NOT NULL AND i.uid IS NOT NULL
               AND n.properties ->> #{attribute} = i.uid AND n.labels @> ARRAY[#{db.quote(label.to_s)}]::text[]
               AND origin.properties ->> #{attribute} = s.revision
@@ -138,14 +147,16 @@ module Pglpg
             LEFT JOIN #{nodes} origin ON origin.id = a.source_id
           )
           SELECT a.id, (a.undecided AND a.valid AND link.source_id = a.source_id AND link.target_id = a.claim_id
-            AND subject.target_id = a.subject_id) AS supported #{decision_result}
+            AND subject.target_id = a.subject_id) AS supported #{decision_result} #{columns}
           FROM visible a
           #{decision_join}
           LEFT JOIN #{edges} link ON link.type = 'ASSERTS' AND (link.properties ->> 'assertion_id')::numeric = a.assertion_id
           LEFT JOIN #{edges} subject ON subject.source_id = a.claim_id AND subject.type = #{db.quote("SUBJECT_#{label}")}
-          ORDER BY a.id DESC LIMIT #{limit}
+          #{path_index ? "" : "ORDER BY a.id DESC LIMIT #{limit}"}
         SQL
-        return db.select_rows(sql) unless decisions
+        unless decisions
+          return path_index ? path_index.replace(db, sql, token: build_token) : db.select_rows(sql)
+        end
 
         # Correlated equality checks against the same ledger are easily
         # estimated as a single match. Repeated scans of materialized proofs
@@ -153,9 +164,12 @@ module Pglpg
         db.transaction(requires_new: true) do
           previous = db.select_value("SHOW enable_nestloop")
           db.execute("SET LOCAL enable_nestloop = off")
-          result = db.select_rows(sql)
-          db.execute("SET LOCAL enable_nestloop = #{db.quote(previous)}")
-          result
+          restore = -> { db.execute("SET LOCAL enable_nestloop = #{db.quote(previous)}") }
+          if path_index
+            path_index.replace(db, sql, token: build_token, &restore)
+          else
+            db.select_rows(sql).tap { restore.call }
+          end
         end
       end
 
