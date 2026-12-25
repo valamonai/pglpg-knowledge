@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0.pre.19 (2026-12-25)
+
+Index verified single-contribution scalar paths for repeatable queue scans.
+Reapply the viewer's source, subject, policy and version scopes on read and
+leave uncertain questions for native review. Build packed queue snapshots and
+classification maps directly from the index, and allow an optional native
+supplement for unresolved single-contribution acceptances. Coordinate
+same-audience checkpoint rebuilds with a session-scoped advisory lock.
+
 ## 0.3.0.pre.18 (2026-12-25)
 
 Pack ordered UUID snapshots and dictionary-encode UUID classifications in
