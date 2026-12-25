@@ -31,17 +31,22 @@ module Pglpg
         new(ids, audience, revision)
       end
 
-      # Retain a single frozen string per ID. Materialize typed identifiers
-      # only for the requested page or neighbor, never the entire snapshot.
-      def values = @ids.dup
+      # Materialize strings and typed identifiers only when requested.
+      def values = packed? ? Array.new(size) { |index| PackedUUIDs.unpack(@ids, index) } : @ids.dup
       def same_order?(other) = @ids == other.ordered_ids
+
+      def include?(id)
+        id = id.value if id.is_a?(QuestionId)
+        index = position(@ids, id)
+        index && value_at(index) == id ? true : false
+      end
 
       protected def ordered_ids = @ids
 
       def initialize(ids, audience, token)
         raise ArgumentError unless audience.is_a?(String) && !audience.empty?
 
-        @ids = ids.freeze
+        @ids = compact(ids).freeze
         @audience = -audience
         @token = -token
         freeze
@@ -65,14 +70,8 @@ module Pglpg
         affected.uniq.each_slice(100) do |batch|
           visible = session.review_questions(batch)
           batch.each do |id|
-            index = ids.bsearch_index { |other| other <= id.value }
-            exists = index && ids[index] == id.value
             include_id = visible.key?(id) && yield(visible.fetch(id))
-            if include_id
-              ids.insert(index || ids.size, id.value) unless exists
-            elsif exists
-              ids.delete_at(index)
-            end
+            ids = edited(ids, id.value, include_id)
           end
         end
         raise StaleReview unless revision.call == token
@@ -80,20 +79,77 @@ module Pglpg
         self.class.send(:new, ids, audience, token)
       end
 
-      def size = @ids.size
+      def size = packed? ? @ids.bytesize / PackedUUIDs::WIDTH : @ids.size
 
       def page(offset:, limit:)
         raise ArgumentError unless offset.is_a?(Integer) && offset >= 0 && limit.is_a?(Integer) && (1..500).cover?(limit)
 
-        @ids.slice(offset, limit)&.map { |value| QuestionId.new(value) } || []
+        count = [limit, size - offset].min
+        return [] unless count.positive?
+
+        Array.new(count) { |index| QuestionId.new(value_at(offset + index)) }
       end
 
       def following(id)
         raise ArgumentError unless id.is_a?(QuestionId)
 
-        index = @ids.bsearch_index { |item| item <= id.value }
-        value = index && @ids[index] == id.value ? @ids[index + 1] : @ids.first
+        index = position(@ids, id.value)
+        value = index && value_at(index) == id.value ? value_at(index + 1) : value_at(0)
         QuestionId.new(value) if value
+      end
+
+      private
+
+      def packed? = @ids.is_a?(String)
+
+      def value_at(index)
+        packed? ? PackedUUIDs.unpack(@ids, index) : @ids[index]
+      end
+
+      def position(ids, id)
+        return unless id.is_a?(String)
+
+        if ids.is_a?(String)
+          key = PackedUUIDs.pack(id)
+          PackedUUIDs.position(ids, key) if key
+        else
+          ids.bsearch_index { |item| item <= id }
+        end
+      end
+
+      def compact(ids)
+        return [] if ids.empty?
+        return ids if ids.is_a?(String)
+
+        packed = +"".b
+        ids.each do |id|
+          key = PackedUUIDs.pack(id)
+          return ids unless key
+
+          packed << key
+        end
+        packed
+      end
+
+      def edited(ids, id, include_id)
+        if ids.is_a?(String)
+          key = PackedUUIDs.pack(id)
+          return edited(Array.new(ids.bytesize / PackedUUIDs::WIDTH) { |i| PackedUUIDs.unpack(ids, i) }, id, include_id) if !key && include_id
+          return ids unless key
+
+          width = PackedUUIDs::WIDTH
+          index = PackedUUIDs.position(ids, key)
+          offset = index ? index * width : ids.bytesize
+          exists = ids.byteslice(offset, width) == key
+          ids[offset, 0] = key if include_id && !exists
+          ids[offset, width] = "" if !include_id && exists
+        else
+          index = position(ids, id)
+          exists = index && ids[index] == id
+          ids.insert(index || ids.size, id) if include_id && !exists
+          ids.delete_at(index) if !include_id && exists
+        end
+        ids
       end
     end
   end
