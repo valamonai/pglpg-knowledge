@@ -87,9 +87,20 @@ module Pglpg
 
         nodes = db.quote_table_name(@graph.nodes_table)
         edges = db.quote_table_name(@graph.edges_table)
+        scope = { edges:, nodes:, memberships: @memberships.quoted_table_name,
+                  contributions: @contributions.quoted_table_name, domain:, project: }
+        args = { domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:, nodes:, edges: }
+        if acceptances.respond_to?(:with_sql)
+          acceptances.with_sql(db, **scope) { |decisions| scan_rows(db, decisions:, **args) }
+        else
+          scan_rows(db, decisions: acceptances&.sql(db, **scope), **args)
+        end
+      end
+
+      private
+
+      def scan_rows(db, decisions:, domain:, project:, label:, key:, subjects:, sources:, assertions:, limit:, nodes:, edges:)
         attribute = db.quote(key.to_s)
-        decisions = acceptances&.sql(db, edges:, nodes:, memberships: @memberships.quoted_table_name,
-                                     contributions: @contributions.quoted_table_name, domain:, project:)
         if decisions
           decision_join = "LEFT JOIN (#{decisions}) d ON d.question_id = a.id"
           decision_result = ", CASE WHEN a.valid AND link.source_id = a.source_id AND link.target_id = a.claim_id " \
@@ -147,8 +158,6 @@ module Pglpg
           result
         end
       end
-
-      private
 
       def insert_sql(db, input, assertions)
         <<~SQL
