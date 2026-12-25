@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0.pre.17 (2026-12-25)
+
+Stage large, already-authorized reference sets in a transaction-local
+relation for single-acceptance scans. Analyze the relation so PostgreSQL
+can estimate its size. Treat matching attachments and providers as
+existence checks to avoid multiplying results.
+
 ## 0.3.0.pre.16 (2026-12-25)
 
 Verify pinned material versions in bounded, viewer-scoped batches. Reuse

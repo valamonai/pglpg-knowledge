@@ -50,6 +50,8 @@ Use `Pglpg::Knowledge::VersionAvailability` to check a set of pinned material ve
 
 Availability is established at verification time. For a subsequent fetch or download, the host reauthorizes the request and handles storage errors at access time. A result with `reusable?` true still requires a new call to `verify` before reuse.
 
+A scalar support scan can use `PostgresSingleAcceptance` for a sufficient proof of a single acceptance. The reader checks references through the bound session before joining candidate decisions to the authorized inputs. Scans with more than 1,000 authorized references use a temporary table on the graph connection when the transaction permits it. Small sets and read-only transactions use an inline relation. The temporary relation exists only during the scan and stores the current viewer's verified rows.
+
 ## Ownership and transaction boundary
 
 | Record | Authoritative writer |
